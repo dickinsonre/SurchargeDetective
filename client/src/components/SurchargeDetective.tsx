@@ -663,10 +663,82 @@ export default function SurchargeDetective() {
                       <p className="text-accent">Link Weir_Spill (45)</p>
                     </div>
                     <ul className="text-sm space-y-1 text-muted-foreground">
-                      <li><span className="text-primary font-bold">What it means:</span> How many timesteps a model element violated continuity equations</li>
-                      <li><span className="text-primary font-bold">Cause:</span> Steep pipe slopes, rapid valve operations, small timesteps</li>
-                      <li><span className="text-primary font-bold">Index value:</span> Higher = more instability (convergence issues)</li>
+                      <li><span className="text-primary font-bold">What it means:</span> Counts how many times flow direction reverses (oscillates) during the simulation</li>
+                      <li><span className="text-primary font-bold">Cause:</span> Numerical instability from steep slopes, mode switching, inadequate time steps</li>
+                      <li><span className="text-primary font-bold">Index value:</span> Higher = more oscillations (95+ is usually concerning)</li>
                     </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-primary">How the Instability Index Works</h3>
+                    <p className="text-sm text-muted-foreground font-mono mb-4">
+                      The EPA's SWMM5 solver uses dynamic wave routing, which is mathematically unstable by nature. The instability index tracks how often flows "turn"—reverse direction—indicating numerical oscillations in the solution.
+                    </p>
+                    
+                    <div className="bg-black/40 border border-white/10 rounded p-4 space-y-4">
+                      <div>
+                        <p className="text-xs font-bold text-secondary mb-2">Flow Turns Over Time (Example)</p>
+                        <svg viewBox="0 0 400 200" className="w-full border border-white/10 rounded bg-black/20">
+                          {/* Axes */}
+                          <line x1="40" y1="160" x2="380" y2="160" stroke="#888" strokeWidth="1" />
+                          <line x1="40" y1="20" x2="40" y2="160" stroke="#888" strokeWidth="1" />
+                          <text x="350" y="180" fontSize="10" fill="#666">Time Steps</text>
+                          <text x="10" y="15" fontSize="10" fill="#666">Flow</text>
+                          
+                          {/* Flow line showing oscillations */}
+                          <polyline
+                            points="50,120 60,100 70,110 80,85 90,95 100,70 110,80 120,60 130,65 140,55 150,58 160,50 170,52 180,48 190,50 200,48 210,50 220,47 230,49 240,46 250,48 260,45 270,47 280,44 290,46 300,43 310,45 320,42 330,44 340,40 350,42 360,38 370,40"
+                            stroke="#ff00ff"
+                            strokeWidth="2"
+                            fill="none"
+                          />
+                          
+                          {/* Mark the turns */}
+                          <circle cx="60" cy="100" r="3" fill="#00ff00" />
+                          <circle cx="70" cy="110" r="3" fill="#00ff00" />
+                          <circle cx="80" cy="85" r="3" fill="#00ff00" />
+                          <circle cx="90" cy="95" r="3" fill="#00ff00" />
+                          <circle cx="100" cy="70" r="3" fill="#00ff00" />
+                          <circle cx="120" cy="60" r="3" fill="#00ff00" />
+                          
+                          <text x="60" y="145" fontSize="9" fill="#00ff00" textAnchor="middle">Turn</text>
+                        </svg>
+                      </div>
+                      
+                      <div className="bg-background/50 border border-white/5 rounded p-3 space-y-2">
+                        <p className="text-xs text-muted-foreground font-mono">
+                          <span className="text-secondary font-bold">Flow Turn Definition:</span><br />
+                          A "turn" occurs when the flow changes direction between timesteps AND the change exceeds 0.001 cfs (EPA's threshold).
+                        </p>
+                        <p className="text-xs text-muted-foreground font-mono">
+                          <span className="text-secondary font-bold">EPA Formula:</span><br />
+                          <span className="text-accent">Instability Index = 100 × (flowTurns) / (2/3 × (totalSteps - 2))</span>
+                        </p>
+                      </div>
+
+                      <div className="bg-background/50 border border-white/5 rounded p-3 space-y-2">
+                        <p className="text-xs font-bold text-primary mb-1">Example Calculation:</p>
+                        <p className="text-xs text-muted-foreground font-mono">
+                          Flow recorded: 10 → 12 → 11 → 13 → 10 → 14 → 9 LPS<br/>
+                          <span className="text-accent">Turns detected: 6 reversals</span><br/>
+                          Total timesteps: 1000<br/>
+                          <span className="text-accent">Index = 100 × 6 / (2/3 × 998) = 90</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <ul className="text-sm space-y-2 text-muted-foreground mt-3">
+                      <li><span className="text-primary font-bold">Index 0-20:</span> Smooth, stable flow. Model is well-behaved.</li>
+                      <li><span className="text-primary font-bold">Index 20-50:</span> Some oscillation. Check model geometry and time step size.</li>
+                      <li><span className="text-primary font-bold">Index 50-95:</span> Significant instability. Likely calibration or network design issues.</li>
+                      <li><span className="text-primary font-bold">Index &gt;95:</span> Severe instability. <span className="text-destructive font-bold">Model results are suspect—fix immediately.</span></li>
+                    </ul>
+
+                    <div className="bg-destructive/10 border border-destructive/30 rounded p-3 mt-3">
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive font-bold">⚠️ Key Point:</span> High instability doesn't always mean wrong answers—but it means the solver struggled. Compare link flow vs. upstream/downstream head to confirm if oscillations are real hydraulics or numerical noise.
+                      </p>
+                    </div>
                   </div>
 
                   <div className="space-y-3 pt-4 border-t border-white/5">
