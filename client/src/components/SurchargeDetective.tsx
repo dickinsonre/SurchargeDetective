@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Upload, FileWarning, Play } from "lucide-react";
+import { AlertCircle, Upload, FileWarning, Play, Droplets } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,10 +13,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface InstabilityItem {
   id: string;
-  value: number;
+  value: number | string; // Changed to string to accommodate "%" 
   type: "Node" | "Link";
   subtype?: string;
   additionalData?: Record<string, string>;
@@ -24,6 +25,7 @@ interface InstabilityItem {
 
 interface ParseResult {
   items: InstabilityItem[];
+  continuityErrors: InstabilityItem[];
   source: "instability" | "surcharge";
 }
 
@@ -33,13 +35,15 @@ export default function SurchargeDetective() {
   const [fileName, setFileName] = useState<string | null>(null);
 
   const parseRPT = (text: string): ParseResult | null => {
+    let items: InstabilityItem[] = [];
+    let continuityErrors: InstabilityItem[] = [];
+    
     // Strategy 1: Look for "Highest Flow Instability Indexes"
     const instabilityRegex = /Highest Flow Instability Indexes[\s\S]*?\*{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const match = text.match(instabilityRegex);
 
     if (match && match[1]) {
       const lines = match[1].trim().split("\n");
-      const items: InstabilityItem[] = [];
       
       for (const line of lines) {
         const parts = line.trim().match(/^(Link|Node)\s+(\S+)\s+\((\d+)\)/);
@@ -53,77 +57,116 @@ export default function SurchargeDetective() {
         }
         if (items.length >= 5) break;
       }
+    }
 
-      // --- 1. Node Depth Summary ---
-      const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
-      const nodeDepthMatch = text.match(nodeDepthRegex);
+    // Strategy 2: Look for "Highest Continuity Errors"
+    // Format:
+    //   *************************
+    //   Highest Continuity Errors
+    //   *************************
+    //   Node 73309 (1.25%)
+    const continuityRegex = /Highest Continuity Errors[\s\S]*?\*{20,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const continuityMatch = text.match(continuityRegex);
+
+    if (continuityMatch && continuityMatch[1]) {
+      const lines = continuityMatch[1].trim().split("\n");
       
-      if (nodeDepthMatch && nodeDepthMatch[1]) {
-        const nodeDepthLines = nodeDepthMatch[1].trim().split("\n");
-        const nodeData = new Map<string, { type: string; maxDepth: string; maxHGL: string }>();
-        
-        for (const line of nodeDepthLines) {
-           const cols = line.trim().split(/\s+/);
-           if (cols.length > 5) {
-             const id = cols[0];
-             // ID Type AvgDepth MaxDepth MaxHGL
-             nodeData.set(id, { type: cols[1], maxDepth: cols[3], maxHGL: cols[4] });
-           }
+      for (const line of lines) {
+        // Match "Node  ID  (Value%)"
+        const parts = line.trim().match(/^Node\s+(\S+)\s+\(([^)]+)\)/);
+        if (parts) {
+          continuityErrors.push({
+            type: "Node",
+            id: parts[1],
+            value: parts[2], // Keep the % sign
+            additionalData: {}
+          });
         }
+        if (continuityErrors.length >= 5) break;
+      }
+    }
 
-        items.forEach(item => {
-          if (item.type === "Node") {
-             const data = nodeData.get(item.id);
-             if (data) {
-               item.subtype = data.type;
-               item.additionalData = { ...item.additionalData, "Max Depth": data.maxDepth, "Max HGL": data.maxHGL };
-             }
+    // --- 1. Node Depth Summary ---
+    const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const nodeDepthMatch = text.match(nodeDepthRegex);
+    
+    if (nodeDepthMatch && nodeDepthMatch[1]) {
+      const nodeDepthLines = nodeDepthMatch[1].trim().split("\n");
+      const nodeData = new Map<string, { type: string; maxDepth: string; maxHGL: string }>();
+      
+      for (const line of nodeDepthLines) {
+          const cols = line.trim().split(/\s+/);
+          if (cols.length > 5) {
+            const id = cols[0];
+            // ID Type AvgDepth MaxDepth MaxHGL
+            nodeData.set(id, { type: cols[1], maxDepth: cols[3], maxHGL: cols[4] });
           }
-        });
       }
 
-      // --- 2. Link Flow Summary (Conduits, Pumps, Orifices, Weirs) ---
-      const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
-      const linkFlowMatch = text.match(linkFlowRegex);
-
-      if (linkFlowMatch && linkFlowMatch[1]) {
-        const linkFlowLines = linkFlowMatch[1].trim().split("\n");
-        const linkData = new Map<string, { type: string; maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
-        
-        for (const line of linkFlowLines) {
-          const cols = line.trim().split(/\s+/);
-          if (cols.length > 6) {
-            const id = cols[0];
-            // ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
-            // ID=0, Type=1, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7
-            linkData.set(id, { 
-              type: cols[1], 
-              maxFlow: cols[2], 
-              maxVeloc: cols[5], 
-              maxFullDepth: cols[7] || "N/A" 
-            });
-          }
-        }
-
-        items.forEach(item => {
-          if (item.type === "Link") {
-            const data = linkData.get(item.id);
+      // Enrich instability items
+      items.forEach(item => {
+        if (item.type === "Node") {
+            const data = nodeData.get(item.id);
             if (data) {
               item.subtype = data.type;
-              item.additionalData = { 
-                ...item.additionalData, 
-                "Max Flow": data.maxFlow, 
-                "Max Veloc": data.maxVeloc,
-                "Max/Full Depth": data.maxFullDepth
-              };
+              item.additionalData = { ...item.additionalData, "Max Depth": data.maxDepth, "Max HGL": data.maxHGL };
             }
-          }
-        });
+        }
+      });
+
+      // Enrich continuity items
+      continuityErrors.forEach(item => {
+        if (item.type === "Node") {
+            const data = nodeData.get(item.id);
+            if (data) {
+              item.subtype = data.type;
+              item.additionalData = { ...item.additionalData, "Max Depth": data.maxDepth, "Max HGL": data.maxHGL };
+            }
+        }
+      });
+    }
+
+    // --- 2. Link Flow Summary (Conduits, Pumps, Orifices, Weirs) ---
+    const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const linkFlowMatch = text.match(linkFlowRegex);
+
+    if (linkFlowMatch && linkFlowMatch[1]) {
+      const linkFlowLines = linkFlowMatch[1].trim().split("\n");
+      const linkData = new Map<string, { type: string; maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
+      
+      for (const line of linkFlowLines) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length > 6) {
+          const id = cols[0];
+          // ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
+          // ID=0, Type=1, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7
+          linkData.set(id, { 
+            type: cols[1], 
+            maxFlow: cols[2], 
+            maxVeloc: cols[5], 
+            maxFullDepth: cols[7] || "N/A" 
+          });
+        }
       }
 
-      if (items.length > 0) {
-        return { items, source: "instability" };
-      }
+      items.forEach(item => {
+        if (item.type === "Link") {
+          const data = linkData.get(item.id);
+          if (data) {
+            item.subtype = data.type;
+            item.additionalData = { 
+              ...item.additionalData, 
+              "Max Flow": data.maxFlow, 
+              "Max Veloc": data.maxVeloc,
+              "Max/Full Depth": data.maxFullDepth
+            };
+          }
+        }
+      });
+    }
+
+    if (items.length > 0 || continuityErrors.length > 0) {
+      return { items, continuityErrors, source: "instability" };
     }
     
     return null;
@@ -142,6 +185,13 @@ export default function SurchargeDetective() {
   Link Orifice_C (33)
   Link Pipe_22A (12)
 
+  *************************
+  Highest Continuity Errors
+  *************************
+  Node Junc_101 (5.21%)
+  Node Junc_202 (3.15%)
+  Node WetWell_A (1.05%)
+
   ******************
   Node Depth Summary
   ******************
@@ -151,6 +201,8 @@ export default function SurchargeDetective() {
   Node                 Type       Meters   Meters   Meters  days hr:min      Meters
   ---------------------------------------------------------------------------------
   WetWell_A            STORAGE      2.50     5.20    15.50     0  12:30        5.20
+  Junc_101             JUNCTION     1.10     2.50    12.00     0  10:00        2.50
+  Junc_202             JUNCTION     0.80     1.90    11.50     0  11:15        1.90
   
   *****************
   Link Flow Summary
@@ -191,7 +243,7 @@ export default function SurchargeDetective() {
       if (parsed) {
         setResults(parsed);
       } else {
-        setError("I couldn't find any 'Highest Flow Instability Indexes' in this file. Maybe your model is actually... perfect? (Doubt it).");
+        setError("I couldn't find any 'Highest Flow Instability Indexes' or 'Highest Continuity Errors' in this file.");
       }
     };
     reader.onerror = () => {
@@ -201,6 +253,73 @@ export default function SurchargeDetective() {
   }, []);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept: { 'text/plain': ['.rpt'] }, multiple: false });
+
+  const renderList = (items: InstabilityItem[], label: string) => (
+    <div className="grid gap-4 md:grid-cols-1 text-left mt-6">
+      {items.map((item, index) => (
+        <motion.div 
+          key={item.id + index}
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: index * 0.1 }}
+          className="bg-background/50 border border-white/10 rounded-lg overflow-hidden hover:border-accent/50 transition-colors group"
+        >
+          {/* Header Row */}
+          <div className="p-4 flex items-center justify-between bg-black/20">
+              <div className="flex items-center gap-4">
+                <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
+                  {index + 1}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
+                    {item.subtype && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-accent/20 text-accent text-[10px] font-bold uppercase tracking-wider border border-accent/30">
+                        {item.subtype}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xl font-bold font-mono">{item.id}</div>
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-2xl font-display text-primary group-hover:text-accent transition-colors neon-text">
+                  {item.value}
+                </div>
+                <div className="text-xs font-mono text-muted-foreground">{label}</div>
+              </div>
+          </div>
+
+          {/* Additional Data Table */}
+          {item.additionalData && Object.keys(item.additionalData).length > 0 && (
+            <div className="border-t border-white/5">
+              <Table>
+                <TableHeader className="bg-white/5">
+                  <TableRow className="border-white/5 hover:bg-transparent">
+                    {Object.keys(item.additionalData).map((key) => (
+                      <TableHead key={key} className="h-8 text-xs text-muted-foreground font-mono uppercase">{key}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow className="border-none hover:bg-transparent">
+                    {Object.values(item.additionalData).map((value, i) => (
+                      <TableCell key={i} className="py-2 font-mono text-sm">{value}</TableCell>
+                    ))}
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </motion.div>
+      ))}
+      {items.length === 0 && (
+        <div className="text-center p-8 text-muted-foreground italic">
+          No errors found in this category. Nice work?
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-background text-foreground p-4 md:p-8 flex flex-col items-center justify-center relative overflow-hidden">
@@ -281,70 +400,25 @@ export default function SurchargeDetective() {
                   </div>
                   
                   <p className="text-lg font-mono">
-                    We found <span className="text-accent font-bold">{results.items.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
-                    <br/>
-                    <span className="text-sm text-muted-foreground opacity-80">(Sorted by flow instability index)</span>
+                    We found <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
                   </p>
 
-                  <div className="grid gap-4 md:grid-cols-1 text-left mt-6">
-                    {results.items.map((item, index) => (
-                      <motion.div 
-                        key={item.id}
-                        initial={{ opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: index * 0.1 }}
-                        className="bg-background/50 border border-white/10 rounded-lg overflow-hidden hover:border-accent/50 transition-colors group"
-                      >
-                        {/* Header Row */}
-                        <div className="p-4 flex items-center justify-between bg-black/20">
-                            <div className="flex items-center gap-4">
-                              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
-                                {index + 1}
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
-                                  {item.subtype && (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-accent/20 text-accent text-[10px] font-bold uppercase tracking-wider border border-accent/30">
-                                      {item.subtype}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xl font-bold font-mono">{item.id}</div>
-                              </div>
-                            </div>
-                            <div className="text-right">
-                              <div className="text-2xl font-display text-primary group-hover:text-accent transition-colors neon-text">
-                                {item.value}
-                              </div>
-                              <div className="text-xs font-mono text-muted-foreground">Instability Index</div>
-                            </div>
-                        </div>
-
-                        {/* Additional Data Table */}
-                        {item.additionalData && Object.keys(item.additionalData).length > 0 && (
-                          <div className="border-t border-white/5">
-                            <Table>
-                              <TableHeader className="bg-white/5">
-                                <TableRow className="border-white/5 hover:bg-transparent">
-                                  {Object.keys(item.additionalData).map((key) => (
-                                    <TableHead key={key} className="h-8 text-xs text-muted-foreground font-mono uppercase">{key}</TableHead>
-                                  ))}
-                                </TableRow>
-                              </TableHeader>
-                              <TableBody>
-                                <TableRow className="border-none hover:bg-transparent">
-                                  {Object.values(item.additionalData).map((value, i) => (
-                                    <TableCell key={i} className="py-2 font-mono text-sm">{value}</TableCell>
-                                  ))}
-                                </TableRow>
-                              </TableBody>
-                            </Table>
-                          </div>
-                        )}
-                      </motion.div>
-                    ))}
-                  </div>
+                  <Tabs defaultValue="instability" className="w-full mt-6">
+                    <TabsList className="grid w-full grid-cols-2 bg-black/20">
+                      <TabsTrigger value="instability" className="font-display tracking-wide data-[state=active]:text-primary">
+                        FLOW INSTABILITY ({results.items.length})
+                      </TabsTrigger>
+                      <TabsTrigger value="continuity" className="font-display tracking-wide data-[state=active]:text-accent">
+                        CONTINUITY ERRORS ({results.continuityErrors.length})
+                      </TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="instability">
+                      {renderList(results.items, "Instability Index")}
+                    </TabsContent>
+                    <TabsContent value="continuity">
+                      {renderList(results.continuityErrors, "Continuity Error")}
+                    </TabsContent>
+                  </Tabs>
 
                   <div className="mt-8 p-6 bg-destructive/10 border border-destructive/30 rounded-lg animate-in zoom-in-95 duration-500">
                     <p className="text-lg font-mono text-destructive-foreground font-bold">
