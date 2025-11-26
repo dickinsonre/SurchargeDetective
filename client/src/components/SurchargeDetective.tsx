@@ -363,10 +363,11 @@ export default function SurchargeDetective() {
         </div>
 
         <Tabs value={currentTab} onValueChange={setCurrentTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-3 bg-black/20">
+          <TabsList className="grid w-full grid-cols-4 bg-black/20">
             <TabsTrigger value="analyze" className="font-display tracking-wide">ANALYZE</TabsTrigger>
             <TabsTrigger value="projects" className="font-display tracking-wide">PROJECTS</TabsTrigger>
             <TabsTrigger value="compare" className="font-display tracking-wide">COMPARE</TabsTrigger>
+            <TabsTrigger value="docs" className="font-display tracking-wide">DOCS</TabsTrigger>
           </TabsList>
 
           <TabsContent value="analyze" className="space-y-4">
@@ -520,6 +521,98 @@ export default function SurchargeDetective() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="docs" className="space-y-4">
+            <Card className="bg-card border-secondary/50">
+              <CardContent className="p-8 space-y-6 max-h-[80vh] overflow-y-auto">
+                <div className="space-y-2 border-b border-white/10 pb-4">
+                  <h2 className="text-3xl font-display text-secondary">SWMM5 .rpt FILE FORMAT</h2>
+                  <p className="text-sm text-muted-foreground font-mono">Understanding EPA's Storm Water Management Model output files</p>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <h3 className="text-xl font-display text-primary">What is SWMM5?</h3>
+                    <p className="text-sm text-muted-foreground font-mono leading-relaxed">
+                      SWMM5 (Storm Water Management Model) is the EPA's open-source hydraulic modeling software for analyzing stormwater collection systems. The .rpt file is the text-based output report containing critical analysis results and error diagnostics.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-accent">Flow Instability Indexes</h3>
+                    <div className="bg-background/50 border border-white/10 rounded p-4 font-mono text-xs space-y-2">
+                      <p className="text-muted-foreground">Highest Flow Instability Indexes</p>
+                      <p className="text-accent">Link Pump_01 (106)</p>
+                      <p className="text-accent">Node WetWell_A (82)</p>
+                      <p className="text-accent">Link Weir_Spill (45)</p>
+                    </div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                      <li><span className="text-primary font-bold">What it means:</span> How many timesteps a model element violated continuity equations</li>
+                      <li><span className="text-primary font-bold">Cause:</span> Steep pipe slopes, rapid valve operations, small timesteps</li>
+                      <li><span className="text-primary font-bold">Index value:</span> Higher = more instability (convergence issues)</li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-accent">Continuity Errors</h3>
+                    <div className="bg-background/50 border border-white/10 rounded p-4 font-mono text-xs space-y-2">
+                      <p className="text-muted-foreground">Highest Continuity Errors</p>
+                      <p className="text-accent">Node Junc_101 (5.21%)</p>
+                      <p className="text-accent">Node Junc_202 (3.15%)</p>
+                    </div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                      <li><span className="text-primary font-bold">What it means:</span> Mass balance violations (inflow ≠ outflow + storage change)</li>
+                      <li><span className="text-primary font-bold">Cause:</span> Numerical errors, calibration issues, pump/weir problems</li>
+                      <li><span className="text-primary font-bold">Percentage:</span> % of total flow involved in the error</li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-accent">Node Depth Summary</h3>
+                    <div className="bg-background/50 border border-white/10 rounded p-4 font-mono text-xs space-y-1 overflow-x-auto">
+                      <p className="text-muted-foreground">Node              Type    Max Depth  Max HGL</p>
+                      <p className="text-accent">WetWell_A    STORAGE      5.20m     15.50m</p>
+                      <p className="text-accent">Junc_101     JUNCTION     2.50m     12.00m</p>
+                    </div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                      <li><span className="text-primary font-bold">Nodes:</span> Junctions (JUNCTION), Storage tanks (STORAGE), Outfalls (OUTFALL)</li>
+                      <li><span className="text-primary font-bold">Max Depth:</span> Maximum water depth reached during simulation</li>
+                      <li><span className="text-primary font-bold">Max HGL:</span> Maximum Head/elevation (depth + invert elevation)</li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-accent">Link Flow Summary</h3>
+                    <div className="bg-background/50 border border-white/10 rounded p-4 font-mono text-xs space-y-1 overflow-x-auto">
+                      <p className="text-muted-foreground">Link          Type      Max Flow   Max Veloc   Max/Full Depth</p>
+                      <p className="text-accent">Pump_01       PUMP      80.50 LPS  0.00 m/s   1.00</p>
+                      <p className="text-accent">Weir_Spill    WEIR      45.20 LPS  1.50 m/s   0.90</p>
+                      <p className="text-accent">Pipe_22A      CONDUIT   25.00 LPS  1.10 m/s   0.40</p>
+                    </div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                      <li><span className="text-primary font-bold">Links:</span> Pipes (CONDUIT), Pumps (PUMP), Weirs (WEIR), Orifices (ORIFICE)</li>
+                      <li><span className="text-primary font-bold">Max Flow:</span> Peak discharge during simulation</li>
+                      <li><span className="text-primary font-bold">Max Velocity:</span> Peak flow speed (too high = erosion risk)</li>
+                      <li><span className="text-primary font-bold">Max/Full Depth:</span> Ratio of actual to full capacity. <span className="text-destructive font-bold">&gt;1.0 = SURCHARGING!</span></li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-3 pt-4 border-t border-white/5">
+                    <h3 className="text-xl font-display text-secondary">Why This Matters</h3>
+                    <p className="text-sm text-muted-foreground font-mono leading-relaxed">
+                      SWMM5 models can reveal critical issues in stormwater systems that would cost thousands to discover in the field. High instability indexes indicate model convergence problems that require careful calibration. Continuity errors show where mass is being lost (a red flag). And Max/Full Depth ratios above 1.0 mean your pipes are overflowing—time to upsize or add relief.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 pt-4 border-t border-white/5">
+                    <p className="text-xs text-muted-foreground font-mono italic">
+                      Surcharge Detective automatically extracts and ranks these metrics so you can focus on fixing problems, not parsing thousands of lines of output.
+                    </p>
+                  </div>
                 </div>
               </CardContent>
             </Card>
