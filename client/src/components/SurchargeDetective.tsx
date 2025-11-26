@@ -29,6 +29,11 @@ interface ParseResult {
   items: InstabilityItem[];
   continuityErrors: InstabilityItem[];
   source: "instability" | "surcharge";
+  units?: {
+    flowUnits?: string;
+    depthUnits?: string;
+    temperatureUnits?: string;
+  };
 }
 
 interface Project {
@@ -61,6 +66,23 @@ export default function SurchargeDetective() {
   const parseRPT = (text: string): ParseResult | null => {
     let items: InstabilityItem[] = [];
     let continuityErrors: InstabilityItem[] = [];
+    let units = { flowUnits: "", depthUnits: "", temperatureUnits: "" };
+    
+    // Extract units from Options section
+    const optionsRegex = /^\s*OPTIONS\s*$/m;
+    const optionsMatch = text.search(optionsRegex);
+    if (optionsMatch !== -1) {
+      const optionsText = text.substring(optionsMatch, optionsMatch + 5000);
+      
+      const flowUnitsMatch = optionsText.match(/Flow Units\s*[.:\s]+([^\n]+)/i);
+      if (flowUnitsMatch) units.flowUnits = flowUnitsMatch[1].trim();
+      
+      const depthUnitsMatch = optionsText.match(/Depth Units\s*[.:\s]+([^\n]+)/i);
+      if (depthUnitsMatch) units.depthUnits = depthUnitsMatch[1].trim();
+      
+      const tempUnitsMatch = optionsText.match(/Temperature\s*[.:\s]+([^\n]+)/i);
+      if (tempUnitsMatch) units.temperatureUnits = tempUnitsMatch[1].trim();
+    }
     
     const instabilityRegex = /Highest Flow Instability Indexes[\s\S]*?\*{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const match = text.match(instabilityRegex);
@@ -255,7 +277,7 @@ export default function SurchargeDetective() {
     });
 
     if (items.length > 0 || continuityErrors.length > 0) {
-      return { items, continuityErrors, source: "instability" };
+      return { items, continuityErrors, source: "instability", units };
     }
     
     return null;
@@ -488,6 +510,16 @@ export default function SurchargeDetective() {
                       <p className="text-lg font-mono">
                         We found <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
                       </p>
+                      
+                      {results.units && (Object.values(results.units).some(v => v)) && (
+                        <div className="p-3 bg-background/50 border border-white/10 rounded-lg">
+                          <p className="text-xs font-mono text-muted-foreground space-y-1">
+                            {results.units.flowUnits && <span className="block">Flow Units: <span className="text-secondary">{results.units.flowUnits}</span></span>}
+                            {results.units.depthUnits && <span className="block">Depth Units: <span className="text-secondary">{results.units.depthUnits}</span></span>}
+                            {results.units.temperatureUnits && <span className="block">Temperature: <span className="text-secondary">{results.units.temperatureUnits}</span></span>}
+                          </p>
+                        </div>
+                      )}
 
                       <Tabs defaultValue="instability" className="w-full mt-6">
                         <TabsList className="grid w-full grid-cols-2 bg-black/20">
