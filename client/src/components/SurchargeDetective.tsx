@@ -123,7 +123,7 @@ export default function SurchargeDetective() {
             SURCHARGE DETECTIVE
           </h1>
           <p className="text-xl font-mono text-muted-foreground">
-            Find the drama in your hydraulics.
+            Find the drama in your SWMM5 hydraulics.
           </p>
         </div>
 
