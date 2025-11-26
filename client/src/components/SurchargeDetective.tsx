@@ -514,7 +514,7 @@ export default function SurchargeDetective() {
 
                       <div className="flex gap-3 justify-center flex-wrap mt-4">
                         <Button onClick={() => setResults(null)} variant="outline" className="border-muted hover:border-primary hover:text-primary hover:bg-primary/10 font-mono">
-                          ANALYZE ANOTHER MESS
+                          ANALYZE ANOTHER .RPT FILE
                         </Button>
                         <Button onClick={() => setCurrentTab("projects")} className="bg-secondary hover:bg-secondary/80 text-background font-mono flex gap-2">
                           <Save className="w-4 h-4" /> SAVE REPORT
