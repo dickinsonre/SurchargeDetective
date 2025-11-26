@@ -18,6 +18,7 @@ interface InstabilityItem {
   id: string;
   value: number;
   type: "Node" | "Link";
+  subtype?: string;
   additionalData?: Record<string, string>;
 }
 
@@ -33,13 +34,6 @@ export default function SurchargeDetective() {
 
   const parseRPT = (text: string): ParseResult | null => {
     // Strategy 1: Look for "Highest Flow Instability Indexes"
-    // Format:
-    //   ********************************
-    //   Highest Flow Instability Indexes
-    //   ********************************
-    //   Link 73309 (16)
-    //   Node 82309 (12)
-    
     const instabilityRegex = /Highest Flow Instability Indexes[\s\S]*?\*{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const match = text.match(instabilityRegex);
 
@@ -60,56 +54,54 @@ export default function SurchargeDetective() {
         if (items.length >= 5) break;
       }
 
-      // Now find additional data for these items
-      // Look for Node Depth Summary
+      // --- 1. Node Depth Summary ---
       const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
       const nodeDepthMatch = text.match(nodeDepthRegex);
       
       if (nodeDepthMatch && nodeDepthMatch[1]) {
         const nodeDepthLines = nodeDepthMatch[1].trim().split("\n");
-        // Map of Node ID -> { maxDepth, maxHGL }
-        const nodeData = new Map<string, { maxDepth: string; maxHGL: string }>();
+        const nodeData = new Map<string, { type: string; maxDepth: string; maxHGL: string }>();
         
-        // Format is usually: Node Type AvgDepth MaxDepth MaxHGL ...
-        // But columns can vary, so we'll do a loose match on the ID
         for (const line of nodeDepthLines) {
            const cols = line.trim().split(/\s+/);
            if (cols.length > 5) {
              const id = cols[0];
-             // Assuming standard columns: ID Type AvgDepth MaxDepth MaxHGL
-             // ID is index 0, MaxDepth is index 3, MaxHGL is index 4
-             // This is fragile but fits the scope of "Surcharge Detective"
-             nodeData.set(id, { maxDepth: cols[3], maxHGL: cols[4] });
+             // ID Type AvgDepth MaxDepth MaxHGL
+             nodeData.set(id, { type: cols[1], maxDepth: cols[3], maxHGL: cols[4] });
            }
         }
 
-        // Enrich items
         items.forEach(item => {
           if (item.type === "Node") {
              const data = nodeData.get(item.id);
              if (data) {
+               item.subtype = data.type;
                item.additionalData = { ...item.additionalData, "Max Depth": data.maxDepth, "Max HGL": data.maxHGL };
              }
           }
         });
       }
 
-      // Look for Link Flow Summary
+      // --- 2. Link Flow Summary (Conduits, Pumps, Orifices, Weirs) ---
       const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
       const linkFlowMatch = text.match(linkFlowRegex);
 
       if (linkFlowMatch && linkFlowMatch[1]) {
         const linkFlowLines = linkFlowMatch[1].trim().split("\n");
-        const linkData = new Map<string, { maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
+        const linkData = new Map<string, { type: string; maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
         
         for (const line of linkFlowLines) {
           const cols = line.trim().split(/\s+/);
           if (cols.length > 6) {
             const id = cols[0];
-            // Assuming standard columns: ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
-            // ID=0, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7 (sometimes)
-            // Let's try to be safer by just grabbing by index
-            linkData.set(id, { maxFlow: cols[2], maxVeloc: cols[5], maxFullDepth: cols[7] || "N/A" });
+            // ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
+            // ID=0, Type=1, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7
+            linkData.set(id, { 
+              type: cols[1], 
+              maxFlow: cols[2], 
+              maxVeloc: cols[5], 
+              maxFullDepth: cols[7] || "N/A" 
+            });
           }
         }
 
@@ -117,6 +109,7 @@ export default function SurchargeDetective() {
           if (item.type === "Link") {
             const data = linkData.get(item.id);
             if (data) {
+              item.subtype = data.type;
               item.additionalData = { 
                 ...item.additionalData, 
                 "Max Flow": data.maxFlow, 
@@ -128,7 +121,6 @@ export default function SurchargeDetective() {
         });
       }
 
-
       if (items.length > 0) {
         return { items, source: "instability" };
       }
@@ -139,17 +131,16 @@ export default function SurchargeDetective() {
 
   const loadDemo = () => {
     setError(null);
-    setFileName("demo-model-bad.rpt");
-    // Fake a larger file content for the demo to show the parsing
+    setFileName("demo-model-complex.rpt");
     const demoText = `
   ********************************
   Highest Flow Instability Indexes
   ********************************
-  Link 73309 (106)
-  Node 82309 (82)
-  Link Pipe_22A (45)
-  Node Junc_11 (33)
-  Link Culvert_B (12)
+  Link Pump_01 (106)
+  Node WetWell_A (82)
+  Link Weir_Spill (45)
+  Link Orifice_C (33)
+  Link Pipe_22A (12)
 
   ******************
   Node Depth Summary
@@ -159,8 +150,7 @@ export default function SurchargeDetective() {
                                    Depth    Depth      HGL   Occurrence   Max Depth
   Node                 Type       Meters   Meters   Meters  days hr:min      Meters
   ---------------------------------------------------------------------------------
-  82309                JUNCTION     0.23     1.50    12.50     0  12:30        1.50
-  Junc_11              JUNCTION     0.50     2.10    15.20     0  13:00        2.10
+  WetWell_A            STORAGE      2.50     5.20    15.50     0  12:30        5.20
   
   *****************
   Link Flow Summary
@@ -170,9 +160,10 @@ export default function SurchargeDetective() {
                                   |Flow|   Occurrence  |Veloc|    Full    Full
   Link                 Type          LPS  days hr:min     m/sec    Flow   Depth
   -----------------------------------------------------------------------------
-  73309                CONDUIT     50.20     0  12:45      1.25    0.85    0.90
-  Pipe_22A             CONDUIT     120.5     0  13:10      2.50    1.10    1.00
-  Culvert_B            CONDUIT     25.00     0  10:00      0.80    0.50    0.60
+  Pump_01              PUMP        80.50     0  12:45      0.00    1.00    0.00
+  Weir_Spill           WEIR        45.20     0  13:10      1.50    0.90    0.55
+  Orifice_C            ORIFICE     12.10     0  10:00      2.80    0.85    0.70
+  Pipe_22A             CONDUIT     25.00     0  14:00      1.10    0.40    0.35
     `;
     const parsed = parseRPT(demoText);
     if (parsed) setResults(parsed);
@@ -311,7 +302,14 @@ export default function SurchargeDetective() {
                                 {index + 1}
                               </div>
                               <div>
-                                <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
+                                  {item.subtype && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-accent/20 text-accent text-[10px] font-bold uppercase tracking-wider border border-accent/30">
+                                      {item.subtype}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-xl font-bold font-mono">{item.id}</div>
                               </div>
                             </div>
