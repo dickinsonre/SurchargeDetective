@@ -613,6 +613,165 @@ export default function SurchargeDetective() {
                       Surcharge Detective automatically extracts and ranks these metrics so you can focus on fixing problems, not parsing thousands of lines of output.
                     </p>
                   </div>
+
+                  <div className="space-y-3 pt-8 border-t border-white/5">
+                    <h2 className="text-2xl font-display text-secondary">SOURCE CODE</h2>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-display text-primary">Database Schema (shared/schema.ts)</h3>
+                    <div className="bg-black/40 border border-white/10 rounded p-4 font-mono text-[11px] overflow-x-auto">
+                      <pre className="text-muted-foreground leading-relaxed">{`// Users & Authentication
+users {
+  id: UUID (PK)
+  username: string (unique)
+  password: string
+}
+
+// Project Organization
+projects {
+  id: UUID (PK)
+  name: string
+  userId: UUID (FK -> users)
+  createdAt: timestamp
+}
+
+// Parsed Report Data
+reports {
+  id: UUID (PK)
+  projectId: UUID (FK -> projects)
+  fileName: string
+  instabilityItems: JSON[]
+  continuityErrors: JSON[]
+  createdAt: timestamp
+}
+
+// Team Sharing
+shares {
+  id: UUID (PK)
+  reportId: UUID (FK -> reports)
+  sharedWithUsername: string
+  permission: 'view' | 'edit'
+  createdAt: timestamp
+}`}</pre>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-display text-primary">RPT File Parser Logic</h3>
+                    <div className="bg-black/40 border border-white/10 rounded p-4 font-mono text-[11px] overflow-x-auto">
+                      <pre className="text-muted-foreground leading-relaxed">{`// Extracts "Highest Flow Instability Indexes" section
+const instabilityRegex = 
+  /Highest Flow Instability Indexes[\\s\\S]*?\\*{30,}
+  ([\\s\\S]*?)(?:\\n\\s*\\n|Analysis begun)/;
+
+// Parses each line: "Link PipeName (IndexValue)"
+const parts = line.trim()
+  .match(/^(Link|Node)\\s+(\\S+)\\s+\\((\\d+)\\)/);
+
+if (parts) {
+  items.push({
+    type: parts[1],        // "Link" or "Node"
+    id: parts[2],          // "PipeName"
+    value: parseInt(parts[3])  // 106
+  });
+}
+
+// Cross-references with Node Depth & Link Flow summaries
+// to add Max Depth, Max Flow, Max Velocity, etc.`}</pre>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-display text-primary">API Routes (server/routes.ts)</h3>
+                    <div className="bg-black/40 border border-white/10 rounded p-4 font-mono text-[11px] overflow-x-auto">
+                      <pre className="text-muted-foreground leading-relaxed">{`// Create & retrieve projects
+POST   /api/projects
+GET    /api/projects/:userId
+DELETE /api/projects/:projectId
+
+// Save & compare parsed reports
+POST   /api/reports
+GET    /api/reports/:projectId
+GET    /api/reports/:reportId/details
+DELETE /api/reports/:reportId
+
+// Share reports with teammates
+POST   /api/shares
+GET    /api/shares/:reportId
+GET    /api/shared/:username
+DELETE /api/shares/:shareId
+
+All routes use Zod schema validation
+All data persisted to PostgreSQL via Drizzle ORM`}</pre>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-display text-primary">Tech Stack</h3>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-background/50 border border-white/10 rounded p-3">
+                        <p className="text-xs font-bold text-primary mb-2">Frontend</p>
+                        <ul className="text-[11px] text-muted-foreground space-y-1 font-mono">
+                          <li>React 18</li>
+                          <li>TypeScript</li>
+                          <li>Tailwind CSS</li>
+                          <li>Framer Motion</li>
+                          <li>Wouter (routing)</li>
+                          <li>React Hook Form</li>
+                          <li>TanStack Query</li>
+                        </ul>
+                      </div>
+                      <div className="bg-background/50 border border-white/10 rounded p-3">
+                        <p className="text-xs font-bold text-accent mb-2">Backend</p>
+                        <ul className="text-[11px] text-muted-foreground space-y-1 font-mono">
+                          <li>Express.js</li>
+                          <li>PostgreSQL</li>
+                          <li>Drizzle ORM</li>
+                          <li>Drizzle-Zod</li>
+                          <li>Zod (validation)</li>
+                          <li>TypeScript</li>
+                          <li>Vite (bundler)</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-display text-primary">Key Features Implemented</h3>
+                    <ul className="text-sm space-y-2 text-muted-foreground">
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Drag-Drop File Parser:</span> Drag .rpt files to instantly extract instability data</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Smart Cross-Referencing:</span> Matches nodes/links with detailed metrics from multiple report sections</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Project Organization:</span> Group multiple .rpt analyses by stormwater system or model run</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Team Sharing:</span> Share problematic node/link findings with colleagues</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Report Comparison:</span> Compare instability across different model runs to track progress</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="text-accent">✓</span>
+                        <span><span className="font-bold">Persistent Storage:</span> All reports saved to database for long-term reference</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="space-y-2 pt-4 border-t border-white/5">
+                    <p className="text-xs text-muted-foreground font-mono italic">
+                      Open-source stormwater analysis tool built with React, Express, PostgreSQL, and the Neon Detective aesthetic.
+                    </p>
+                  </div>
                 </div>
               </CardContent>
             </Card>
