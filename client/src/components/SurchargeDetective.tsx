@@ -140,39 +140,119 @@ export default function SurchargeDetective() {
 
     const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const linkFlowMatch = text.match(linkFlowRegex);
+    const linkData = new Map<string, Record<string, string>>();
 
     if (linkFlowMatch && linkFlowMatch[1]) {
       const linkFlowLines = linkFlowMatch[1].trim().split("\n");
-      const linkData = new Map<string, { type: string; maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
       
       for (const line of linkFlowLines) {
         const cols = line.trim().split(/\s+/);
-        if (cols.length > 6) {
+        if (cols.length > 3 && !isNaN(parseFloat(cols[2]))) {
           const id = cols[0];
+          const type = cols[1];
+          const maxFlow = cols[2];
+          const maxVeloc = cols.length > 5 ? cols[5] : "N/A";
+          const maxFullDepth = cols.length > 7 ? cols[7] : (cols.length > 6 ? cols[6] : "N/A");
+          
           linkData.set(id, { 
-            type: cols[1], 
-            maxFlow: cols[2], 
-            maxVeloc: cols[5], 
-            maxFullDepth: cols[7] || "N/A" 
+            type, 
+            "Peak Flow": maxFlow + " LPS",
+            "Max Velocity": maxVeloc + " m/s",
+            "Max/Full Depth": maxFullDepth
           });
         }
       }
-
-      items.forEach(item => {
-        if (item.type === "Link") {
-          const data = linkData.get(item.id);
-          if (data) {
-            item.subtype = data.type;
-            item.additionalData = { 
-              ...item.additionalData, 
-              "Max Flow": data.maxFlow, 
-              "Max Veloc": data.maxVeloc,
-              "Max/Full Depth": data.maxFullDepth
-            };
-          }
-        }
-      });
     }
+
+    // Parse Pump Summary
+    const pumpRegex = /Pump Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const pumpMatch = text.match(pumpRegex);
+    
+    if (pumpMatch && pumpMatch[1]) {
+      const pumpLines = pumpMatch[1].trim().split("\n");
+      
+      for (const line of pumpLines) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length > 3 && !isNaN(parseFloat(cols[2]))) {
+          const id = cols[0];
+          const peakFlow = cols[2];
+          const avgFlow = cols.length > 3 ? cols[3] : "N/A";
+          const flowTime = cols.length > 4 ? cols[4] : "N/A";
+          
+          if (!linkData.has(id)) {
+            linkData.set(id, {});
+          }
+          const data = linkData.get(id)!;
+          data.type = "PUMP";
+          data["Peak Flow"] = peakFlow + " LPS";
+          data["Avg Flow"] = avgFlow + " LPS";
+        }
+      }
+    }
+
+    // Parse Weir Summary
+    const weirRegex = /Weir Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const weirMatch = text.match(weirRegex);
+    
+    if (weirMatch && weirMatch[1]) {
+      const weirLines = weirMatch[1].trim().split("\n");
+      
+      for (const line of weirLines) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length > 3 && !isNaN(parseFloat(cols[2]))) {
+          const id = cols[0];
+          const peakFlow = cols[2];
+          const avgFlow = cols.length > 3 ? cols[3] : "N/A";
+          
+          if (!linkData.has(id)) {
+            linkData.set(id, {});
+          }
+          const data = linkData.get(id)!;
+          data.type = "WEIR";
+          data["Peak Flow"] = peakFlow + " LPS";
+          data["Avg Flow"] = avgFlow + " LPS";
+        }
+      }
+    }
+
+    // Parse Orifice Summary
+    const orificeRegex = /Orifice Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+    const orificeMatch = text.match(orificeRegex);
+    
+    if (orificeMatch && orificeMatch[1]) {
+      const orificeLines = orificeMatch[1].trim().split("\n");
+      
+      for (const line of orificeLines) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length > 3 && !isNaN(parseFloat(cols[2]))) {
+          const id = cols[0];
+          const peakFlow = cols[2];
+          const avgFlow = cols.length > 3 ? cols[3] : "N/A";
+          
+          if (!linkData.has(id)) {
+            linkData.set(id, {});
+          }
+          const data = linkData.get(id)!;
+          data.type = "ORIFICE";
+          data["Peak Flow"] = peakFlow + " LPS";
+          data["Avg Flow"] = avgFlow + " LPS";
+        }
+      }
+    }
+
+    // Apply link data to items
+    items.forEach(item => {
+      if (item.type === "Link") {
+        const data = linkData.get(item.id);
+        if (data) {
+          item.subtype = data.type;
+          item.additionalData = { 
+            ...item.additionalData,
+            ...Object.fromEntries(Object.entries(data).filter(([k]) => k !== "type"))
+          };
+        }
+      }
+    });
 
     if (items.length > 0 || continuityErrors.length > 0) {
       return { items, continuityErrors, source: "instability" };
