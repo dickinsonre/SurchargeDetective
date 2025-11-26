@@ -5,11 +5,20 @@ import { AlertCircle, Upload, FileWarning, Play } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface InstabilityItem {
   id: string;
   value: number;
   type: "Node" | "Link";
+  additionalData?: Record<string, string>;
 }
 
 interface ParseResult {
@@ -44,11 +53,81 @@ export default function SurchargeDetective() {
           items.push({
             type: parts[1] as "Node" | "Link",
             id: parts[2],
-            value: parseInt(parts[3], 10)
+            value: parseInt(parts[3], 10),
+            additionalData: {}
           });
         }
         if (items.length >= 5) break;
       }
+
+      // Now find additional data for these items
+      // Look for Node Depth Summary
+      const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+      const nodeDepthMatch = text.match(nodeDepthRegex);
+      
+      if (nodeDepthMatch && nodeDepthMatch[1]) {
+        const nodeDepthLines = nodeDepthMatch[1].trim().split("\n");
+        // Map of Node ID -> { maxDepth, maxHGL }
+        const nodeData = new Map<string, { maxDepth: string; maxHGL: string }>();
+        
+        // Format is usually: Node Type AvgDepth MaxDepth MaxHGL ...
+        // But columns can vary, so we'll do a loose match on the ID
+        for (const line of nodeDepthLines) {
+           const cols = line.trim().split(/\s+/);
+           if (cols.length > 5) {
+             const id = cols[0];
+             // Assuming standard columns: ID Type AvgDepth MaxDepth MaxHGL
+             // ID is index 0, MaxDepth is index 3, MaxHGL is index 4
+             // This is fragile but fits the scope of "Surcharge Detective"
+             nodeData.set(id, { maxDepth: cols[3], maxHGL: cols[4] });
+           }
+        }
+
+        // Enrich items
+        items.forEach(item => {
+          if (item.type === "Node") {
+             const data = nodeData.get(item.id);
+             if (data) {
+               item.additionalData = { ...item.additionalData, "Max Depth": data.maxDepth, "Max HGL": data.maxHGL };
+             }
+          }
+        });
+      }
+
+      // Look for Link Flow Summary
+      const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
+      const linkFlowMatch = text.match(linkFlowRegex);
+
+      if (linkFlowMatch && linkFlowMatch[1]) {
+        const linkFlowLines = linkFlowMatch[1].trim().split("\n");
+        const linkData = new Map<string, { maxFlow: string; maxVeloc: string; maxFullDepth: string }>();
+        
+        for (const line of linkFlowLines) {
+          const cols = line.trim().split(/\s+/);
+          if (cols.length > 6) {
+            const id = cols[0];
+            // Assuming standard columns: ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
+            // ID=0, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7 (sometimes)
+            // Let's try to be safer by just grabbing by index
+            linkData.set(id, { maxFlow: cols[2], maxVeloc: cols[5], maxFullDepth: cols[7] || "N/A" });
+          }
+        }
+
+        items.forEach(item => {
+          if (item.type === "Link") {
+            const data = linkData.get(item.id);
+            if (data) {
+              item.additionalData = { 
+                ...item.additionalData, 
+                "Max Flow": data.maxFlow, 
+                "Max Veloc": data.maxVeloc,
+                "Max/Full Depth": data.maxFullDepth
+              };
+            }
+          }
+        });
+      }
+
 
       if (items.length > 0) {
         return { items, source: "instability" };
@@ -61,6 +140,7 @@ export default function SurchargeDetective() {
   const loadDemo = () => {
     setError(null);
     setFileName("demo-model-bad.rpt");
+    // Fake a larger file content for the demo to show the parsing
     const demoText = `
   ********************************
   Highest Flow Instability Indexes
@@ -70,6 +150,29 @@ export default function SurchargeDetective() {
   Link Pipe_22A (45)
   Node Junc_11 (33)
   Link Culvert_B (12)
+
+  ******************
+  Node Depth Summary
+  ******************
+  ---------------------------------------------------------------------------------
+                                 Average  Maximum  Maximum  Time of Max    Reported
+                                   Depth    Depth      HGL   Occurrence   Max Depth
+  Node                 Type       Meters   Meters   Meters  days hr:min      Meters
+  ---------------------------------------------------------------------------------
+  82309                JUNCTION     0.23     1.50    12.50     0  12:30        1.50
+  Junc_11              JUNCTION     0.50     2.10    15.20     0  13:00        2.10
+  
+  *****************
+  Link Flow Summary
+  *****************
+  -----------------------------------------------------------------------------
+                                 Maximum  Time of Max   Maximum    Max/    Max/
+                                  |Flow|   Occurrence  |Veloc|    Full    Full
+  Link                 Type          LPS  days hr:min     m/sec    Flow   Depth
+  -----------------------------------------------------------------------------
+  73309                CONDUIT     50.20     0  12:45      1.25    0.85    0.90
+  Pipe_22A             CONDUIT     120.5     0  13:10      2.50    1.10    1.00
+  Culvert_B            CONDUIT     25.00     0  10:00      0.80    0.50    0.60
     `;
     const parsed = parseRPT(demoText);
     if (parsed) setResults(parsed);
@@ -199,23 +302,48 @@ export default function SurchargeDetective() {
                         initial={{ opacity: 0, x: -20 }}
                         animate={{ opacity: 1, x: 0 }}
                         transition={{ delay: index * 0.1 }}
-                        className="bg-background/50 border border-white/10 p-4 rounded-lg flex items-center justify-between hover:border-accent/50 transition-colors group"
+                        className="bg-background/50 border border-white/10 rounded-lg overflow-hidden hover:border-accent/50 transition-colors group"
                       >
-                        <div className="flex items-center gap-4">
-                          <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
-                            {index + 1}
-                          </div>
-                          <div>
-                            <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
-                            <div className="text-xl font-bold font-mono">{item.id}</div>
-                          </div>
+                        {/* Header Row */}
+                        <div className="p-4 flex items-center justify-between bg-black/20">
+                            <div className="flex items-center gap-4">
+                              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
+                                {index + 1}
+                              </div>
+                              <div>
+                                <span className="text-xs font-mono uppercase text-muted-foreground tracking-widest">{item.type}</span>
+                                <div className="text-xl font-bold font-mono">{item.id}</div>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-2xl font-display text-primary group-hover:text-accent transition-colors neon-text">
+                                {item.value}
+                              </div>
+                              <div className="text-xs font-mono text-muted-foreground">Instability Index</div>
+                            </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-2xl font-display text-primary group-hover:text-accent transition-colors neon-text">
-                            {item.value}
+
+                        {/* Additional Data Table */}
+                        {item.additionalData && Object.keys(item.additionalData).length > 0 && (
+                          <div className="border-t border-white/5">
+                            <Table>
+                              <TableHeader className="bg-white/5">
+                                <TableRow className="border-white/5 hover:bg-transparent">
+                                  {Object.keys(item.additionalData).map((key) => (
+                                    <TableHead key={key} className="h-8 text-xs text-muted-foreground font-mono uppercase">{key}</TableHead>
+                                  ))}
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                <TableRow className="border-none hover:bg-transparent">
+                                  {Object.values(item.additionalData).map((value, i) => (
+                                    <TableCell key={i} className="py-2 font-mono text-sm">{value}</TableCell>
+                                  ))}
+                                </TableRow>
+                              </TableBody>
+                            </Table>
                           </div>
-                          <div className="text-xs font-mono text-muted-foreground">Instability Index</div>
-                        </div>
+                        )}
                       </motion.div>
                     ))}
                   </div>
