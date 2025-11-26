@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Upload, FileWarning, Play, Droplets } from "lucide-react";
+import { AlertCircle, Upload, FileWarning, Play, Save, FolderOpen, Share2, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,10 +14,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Input } from "@/components/ui/input";
 
 interface InstabilityItem {
   id: string;
-  value: number | string; // Changed to string to accommodate "%" 
+  value: number | string;
   type: "Node" | "Link";
   subtype?: string;
   additionalData?: Record<string, string>;
@@ -29,16 +31,37 @@ interface ParseResult {
   source: "instability" | "surcharge";
 }
 
+interface Project {
+  id: string;
+  name: string;
+  userId: string;
+  createdAt: string;
+}
+
+interface Report {
+  id: string;
+  projectId: string;
+  fileName: string;
+  instabilityItems: InstabilityItem[];
+  continuityErrors: InstabilityItem[];
+  createdAt: string;
+}
+
 export default function SurchargeDetective() {
   const [results, setResults] = useState<ParseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [currentTab, setCurrentTab] = useState("analyze");
+  const [projectName, setProjectName] = useState("");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [projectReports, setProjectReports] = useState<Report[]>([]);
+  const [compareReports, setCompareReports] = useState<Report[]>([]);
 
   const parseRPT = (text: string): ParseResult | null => {
     let items: InstabilityItem[] = [];
     let continuityErrors: InstabilityItem[] = [];
     
-    // Strategy 1: Look for "Highest Flow Instability Indexes"
     const instabilityRegex = /Highest Flow Instability Indexes[\s\S]*?\*{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const match = text.match(instabilityRegex);
 
@@ -59,12 +82,6 @@ export default function SurchargeDetective() {
       }
     }
 
-    // Strategy 2: Look for "Highest Continuity Errors"
-    // Format:
-    //   *************************
-    //   Highest Continuity Errors
-    //   *************************
-    //   Node 73309 (1.25%)
     const continuityRegex = /Highest Continuity Errors[\s\S]*?\*{20,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const continuityMatch = text.match(continuityRegex);
 
@@ -72,13 +89,12 @@ export default function SurchargeDetective() {
       const lines = continuityMatch[1].trim().split("\n");
       
       for (const line of lines) {
-        // Match "Node  ID  (Value%)"
         const parts = line.trim().match(/^Node\s+(\S+)\s+\(([^)]+)\)/);
         if (parts) {
           continuityErrors.push({
             type: "Node",
             id: parts[1],
-            value: parts[2], // Keep the % sign
+            value: parts[2],
             additionalData: {}
           });
         }
@@ -86,7 +102,6 @@ export default function SurchargeDetective() {
       }
     }
 
-    // --- 1. Node Depth Summary ---
     const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const nodeDepthMatch = text.match(nodeDepthRegex);
     
@@ -98,12 +113,10 @@ export default function SurchargeDetective() {
           const cols = line.trim().split(/\s+/);
           if (cols.length > 5) {
             const id = cols[0];
-            // ID Type AvgDepth MaxDepth MaxHGL
             nodeData.set(id, { type: cols[1], maxDepth: cols[3], maxHGL: cols[4] });
           }
       }
 
-      // Enrich instability items
       items.forEach(item => {
         if (item.type === "Node") {
             const data = nodeData.get(item.id);
@@ -114,7 +127,6 @@ export default function SurchargeDetective() {
         }
       });
 
-      // Enrich continuity items
       continuityErrors.forEach(item => {
         if (item.type === "Node") {
             const data = nodeData.get(item.id);
@@ -126,7 +138,6 @@ export default function SurchargeDetective() {
       });
     }
 
-    // --- 2. Link Flow Summary (Conduits, Pumps, Orifices, Weirs) ---
     const linkFlowRegex = /Link Flow Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const linkFlowMatch = text.match(linkFlowRegex);
 
@@ -138,8 +149,6 @@ export default function SurchargeDetective() {
         const cols = line.trim().split(/\s+/);
         if (cols.length > 6) {
           const id = cols[0];
-          // ID Type MaxFlow Time MaxVeloc MaxFullFlow MaxFullDepth
-          // ID=0, Type=1, MaxFlow=2, MaxVeloc=5, MaxFullDepth=7
           linkData.set(id, { 
             type: cols[1], 
             maxFlow: cols[2], 
@@ -171,6 +180,22 @@ export default function SurchargeDetective() {
     
     return null;
   };
+
+  const saveReportMutation = useMutation({
+    mutationFn: async (data: { projectId: string; fileName: string; results: ParseResult }) => {
+      const response = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: data.projectId,
+          fileName: data.fileName,
+          instabilityItems: data.results.items,
+          continuityErrors: data.results.continuityErrors,
+        }),
+      });
+      return response.json();
+    },
+  });
 
   const loadDemo = () => {
     setError(null);
@@ -264,7 +289,6 @@ export default function SurchargeDetective() {
           transition={{ delay: index * 0.1 }}
           className="bg-background/50 border border-white/10 rounded-lg overflow-hidden hover:border-accent/50 transition-colors group"
         >
-          {/* Header Row */}
           <div className="p-4 flex items-center justify-between bg-black/20">
               <div className="flex items-center gap-4">
                 <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
@@ -290,7 +314,6 @@ export default function SurchargeDetective() {
               </div>
           </div>
 
-          {/* Additional Data Table */}
           {item.additionalData && Object.keys(item.additionalData).length > 0 && (
             <div className="border-t border-white/5">
               <Table>
@@ -323,7 +346,6 @@ export default function SurchargeDetective() {
 
   return (
     <div className="min-h-screen bg-background text-foreground p-4 md:p-8 flex flex-col items-center justify-center relative overflow-hidden">
-      {/* Background decorative elements */}
       <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none z-0">
         <div className="absolute top-10 left-10 w-32 h-32 bg-primary/20 rounded-full blur-3xl"></div>
         <div className="absolute bottom-10 right-10 w-64 h-64 bg-secondary/20 rounded-full blur-3xl"></div>
@@ -340,119 +362,169 @@ export default function SurchargeDetective() {
           </p>
         </div>
 
-        <AnimatePresence mode="wait">
-          {!results ? (
-            <motion.div
-              key="dropzone"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ duration: 0.3 }}
-              className="space-y-4"
-            >
-              <div
-                {...getRootProps()}
-                className={`
-                  border-4 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all duration-300
-                  flex flex-col items-center justify-center gap-4 group
-                  ${isDragActive 
-                    ? "border-primary bg-primary/10 scale-105 shadow-[0_0_30px_rgba(255,0,255,0.3)]" 
-                    : "border-muted hover:border-accent hover:bg-accent/5"
-                  }
-                `}
-              >
-                <input {...getInputProps()} />
-                <div className={`p-4 rounded-full bg-background border-2 transition-colors duration-300 ${isDragActive ? "border-primary text-primary" : "border-muted text-muted-foreground group-hover:border-accent group-hover:text-accent"}`}>
-                  <Upload className="w-12 h-12" />
-                </div>
-                <div className="space-y-2">
-                  <h3 className="text-2xl font-display tracking-wide">
-                    {isDragActive ? "DROP IT LIKE IT'S HOT" : "DROP YOUR .RPT FILE HERE"}
-                  </h3>
-                  <p className="font-mono text-sm text-muted-foreground">
-                    Don't be shy. Let's see those errors.
-                  </p>
-                </div>
-              </div>
-              
-              <div className="text-center">
-                <button 
-                  onClick={loadDemo}
-                  className="text-xs font-mono text-muted-foreground hover:text-accent underline decoration-dashed underline-offset-4 transition-colors flex items-center justify-center gap-2 mx-auto"
-                >
-                  <Play className="w-3 h-3" /> No file? Run a demo scan
-                </button>
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="results"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="space-y-8"
-            >
-              <Card className="bg-card border-primary/50 overflow-hidden relative neon-shadow">
-                 <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-accent to-secondary"></div>
-                <CardContent className="p-8 text-center space-y-6">
-                  <div className="flex items-center justify-center gap-3 text-primary">
-                    <FileWarning className="w-12 h-12 animate-pulse" />
-                    <h2 className="text-4xl font-display">THE USUAL SUSPECTS</h2>
+        <Tabs value={currentTab} onValueChange={setCurrentTab} className="w-full">
+          <TabsList className="grid w-full grid-cols-3 bg-black/20">
+            <TabsTrigger value="analyze" className="font-display tracking-wide">ANALYZE</TabsTrigger>
+            <TabsTrigger value="projects" className="font-display tracking-wide">PROJECTS</TabsTrigger>
+            <TabsTrigger value="compare" className="font-display tracking-wide">COMPARE</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="analyze" className="space-y-4">
+            <AnimatePresence mode="wait">
+              {!results ? (
+                <motion.div key="dropzone" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={{ duration: 0.3 }} className="space-y-4">
+                  <div {...getRootProps()} className={`border-4 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all duration-300 flex flex-col items-center justify-center gap-4 group ${isDragActive ? "border-primary bg-primary/10 scale-105 shadow-[0_0_30px_rgba(255,0,255,0.3)]" : "border-muted hover:border-accent hover:bg-accent/5"}`}>
+                    <input {...getInputProps()} />
+                    <div className={`p-4 rounded-full bg-background border-2 transition-colors duration-300 ${isDragActive ? "border-primary text-primary" : "border-muted text-muted-foreground group-hover:border-accent group-hover:text-accent"}`}>
+                      <Upload className="w-12 h-12" />
+                    </div>
+                    <div className="space-y-2">
+                      <h3 className="text-2xl font-display tracking-wide">
+                        {isDragActive ? "DROP IT LIKE IT'S HOT" : "DROP YOUR .RPT FILE HERE"}
+                      </h3>
+                      <p className="font-mono text-sm text-muted-foreground">
+                        Don't be shy. Let's see those errors.
+                      </p>
+                    </div>
                   </div>
                   
-                  <p className="text-lg font-mono">
-                    We found <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
-                  </p>
-
-                  <Tabs defaultValue="instability" className="w-full mt-6">
-                    <TabsList className="grid w-full grid-cols-2 bg-black/20">
-                      <TabsTrigger value="instability" className="font-display tracking-wide data-[state=active]:text-primary">
-                        FLOW INSTABILITY ({results.items.length})
-                      </TabsTrigger>
-                      <TabsTrigger value="continuity" className="font-display tracking-wide data-[state=active]:text-accent">
-                        CONTINUITY ERRORS ({results.continuityErrors.length})
-                      </TabsTrigger>
-                    </TabsList>
-                    <TabsContent value="instability">
-                      {renderList(results.items, "Instability Index")}
-                    </TabsContent>
-                    <TabsContent value="continuity">
-                      {renderList(results.continuityErrors, "Continuity Error")}
-                    </TabsContent>
-                  </Tabs>
-
-                  <div className="mt-8 p-6 bg-destructive/10 border border-destructive/30 rounded-lg animate-in zoom-in-95 duration-500">
-                    <p className="text-lg font-mono text-destructive-foreground font-bold">
-                      "You probably undersized these pipes, or your timestep is too high. Fix it here."
-                    </p>
+                  <div className="text-center">
+                    <button onClick={loadDemo} className="text-xs font-mono text-muted-foreground hover:text-accent underline decoration-dashed underline-offset-4 transition-colors flex items-center justify-center gap-2 mx-auto">
+                      <Play className="w-3 h-3" /> No file? Run a demo scan
+                    </button>
                   </div>
+                </motion.div>
+              ) : (
+                <motion.div key="results" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+                  <Card className="bg-card border-primary/50 overflow-hidden relative neon-shadow">
+                     <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-accent to-secondary"></div>
+                    <CardContent className="p-8 text-center space-y-6">
+                      <div className="flex items-center justify-center gap-3 text-primary">
+                        <FileWarning className="w-12 h-12 animate-pulse" />
+                        <h2 className="text-4xl font-display">THE USUAL SUSPECTS</h2>
+                      </div>
+                      
+                      <p className="text-lg font-mono">
+                        We found <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
+                      </p>
 
-                  <Button 
-                    onClick={() => setResults(null)} 
-                    variant="outline" 
-                    className="mt-4 border-muted hover:border-primary hover:text-primary hover:bg-primary/10 font-mono"
-                  >
-                    ANALYZE ANOTHER MESS
-                  </Button>
-                </CardContent>
-              </Card>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                      <Tabs defaultValue="instability" className="w-full mt-6">
+                        <TabsList className="grid w-full grid-cols-2 bg-black/20">
+                          <TabsTrigger value="instability" className="font-display tracking-wide data-[state=active]:text-primary">
+                            FLOW INSTABILITY ({results.items.length})
+                          </TabsTrigger>
+                          <TabsTrigger value="continuity" className="font-display tracking-wide data-[state=active]:text-accent">
+                            CONTINUITY ERRORS ({results.continuityErrors.length})
+                          </TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="instability">
+                          {renderList(results.items, "Instability Index")}
+                        </TabsContent>
+                        <TabsContent value="continuity">
+                          {renderList(results.continuityErrors, "Continuity Error")}
+                        </TabsContent>
+                      </Tabs>
 
-        {error && (
-          <motion.div 
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
-            <Alert variant="destructive" className="bg-destructive/10 border-destructive/50 text-destructive-foreground">
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle className="font-display tracking-wide">ERROR</AlertTitle>
-              <AlertDescription className="font-mono">
-                {error}
-              </AlertDescription>
-            </Alert>
-          </motion.div>
-        )}
+                      <div className="mt-8 p-6 bg-destructive/10 border border-destructive/30 rounded-lg animate-in zoom-in-95 duration-500">
+                        <p className="text-lg font-mono text-destructive-foreground font-bold">
+                          "You probably undersized these pipes, or your timestep is too high. Fix it here."
+                        </p>
+                      </div>
+
+                      <div className="flex gap-3 justify-center flex-wrap mt-4">
+                        <Button onClick={() => setResults(null)} variant="outline" className="border-muted hover:border-primary hover:text-primary hover:bg-primary/10 font-mono">
+                          ANALYZE ANOTHER MESS
+                        </Button>
+                        <Button onClick={() => setCurrentTab("projects")} className="bg-secondary hover:bg-secondary/80 text-background font-mono flex gap-2">
+                          <Save className="w-4 h-4" /> SAVE REPORT
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {error && (
+              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                <Alert variant="destructive" className="bg-destructive/10 border-destructive/50 text-destructive-foreground">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertTitle className="font-display tracking-wide">ERROR</AlertTitle>
+                  <AlertDescription className="font-mono">{error}</AlertDescription>
+                </Alert>
+              </motion.div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="projects" className="space-y-4">
+            <Card className="bg-card border-primary/50">
+              <CardContent className="p-6 space-y-4">
+                <h2 className="text-2xl font-display text-primary">MY PROJECTS</h2>
+                <div className="flex gap-2">
+                  <Input 
+                    placeholder="New project name..." 
+                    value={projectName} 
+                    onChange={(e) => setProjectName(e.target.value)}
+                    className="font-mono"
+                  />
+                  <Button className="bg-accent hover:bg-accent/80" onClick={() => {
+                    if (projectName.trim()) {
+                      const newProject: Project = {
+                        id: Math.random().toString(),
+                        name: projectName,
+                        userId: "current-user",
+                        createdAt: new Date().toISOString(),
+                      };
+                      setProjects([...projects, newProject]);
+                      setProjectName("");
+                    }
+                  }}>Create</Button>
+                </div>
+                <div className="space-y-2 mt-4">
+                  {projects.map((proj) => (
+                    <div key={proj.id} className="p-3 bg-background/50 border border-white/10 rounded-lg flex justify-between items-center hover:border-accent/50">
+                      <div>
+                        <p className="font-display text-accent">{proj.name}</p>
+                        <p className="text-xs text-muted-foreground font-mono">{new Date(proj.createdAt).toLocaleDateString()}</p>
+                      </div>
+                      <Button 
+                        size="sm" 
+                        onClick={() => { 
+                          setSelectedProject(proj); 
+                          if (results) {
+                            saveReportMutation.mutate({ projectId: proj.id, fileName: fileName || "report", results });
+                          }
+                        }}
+                        className="font-mono text-xs"
+                      >
+                        Save Report
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="compare" className="space-y-4">
+            <Card className="bg-card border-primary/50">
+              <CardContent className="p-6 space-y-4">
+                <h2 className="text-2xl font-display text-accent">COMPARE REPORTS</h2>
+                <p className="text-sm text-muted-foreground font-mono">Select reports from different model runs to compare instability metrics side-by-side.</p>
+                <div className="space-y-2">
+                  {projects.map((proj) => (
+                    <div key={proj.id} className="p-3 bg-background/50 border border-white/10 rounded-lg">
+                      <p className="font-display text-primary mb-2">{proj.name}</p>
+                      <div className="text-xs text-muted-foreground">
+                        <p>Comparison view coming soon...</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
       </div>
     </div>
   );
