@@ -956,6 +956,193 @@ All data persisted to PostgreSQL via Drizzle ORM`}</pre>
                       Open-source stormwater analysis tool built with React, Express, PostgreSQL, and the Neon Detective aesthetic.
                     </p>
                   </div>
+
+                  <div className="space-y-3 pt-8 border-t border-white/5">
+                    <h2 className="text-2xl font-display text-secondary">COMMON INSTABILITY CAUSES & FIXES</h2>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">1. Time Step Too Large</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> SWMM5 can't resolve rapid hydraulic changes between steps.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Reduce routing time step in [OPTIONS]. Try 30s → 15s → 5s → 1s. The Courant-Friedrichs-Lewy (CFL) condition requires Δt ≤ Δx/v where v is wave velocity.
+                      </p>
+                    </div>
+
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">2. Very Short Conduits</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> Pipes shorter than ~50ft cause numerical oscillations because water traverses them in less than one time step.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Combine short pipes with adjacent conduits, or use SWMM5's "lengthening" option (LENGTHENING_STEP in [OPTIONS]) to automatically extend short links.
+                      </p>
+                    </div>
+
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">3. Mode Switching (Free Surface ↔ Pressurized)</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> When pipes alternate between open-channel and surcharged flow, the governing equations change abruptly, causing solver instability.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Use the Preissmann Slot method (FORCE_MAIN_EQUATION = H-W or D-W in [OPTIONS]). The slot adds a narrow virtual opening at pipe crown, smoothing the transition.
+                      </p>
+                    </div>
+
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">4. Steep Pipe Slopes</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> Slopes &gt;10% create supercritical flow that's numerically stiff. Hydraulic jumps form and collapse rapidly.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Add intermediate junctions to break steep runs into shorter segments. Use smaller time steps. Consider kinematic wave routing if full dynamic isn't essential.
+                      </p>
+                    </div>
+
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">5. Pump/Weir Control Cycling</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> Pumps or weirs that rapidly turn on/off based on depth thresholds create flow discontinuities.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Add hysteresis to pump curves (different on/off levels). Increase wet well storage. Use pump curves instead of ideal pumps.
+                      </p>
+                    </div>
+
+                    <div className="bg-background/50 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-primary">6. Zero or Negative Invert Slopes</h4>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-destructive">Problem:</span> Adverse slopes or perfectly flat pipes cause flow direction ambiguity.
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        <span className="text-accent">Fix:</span> Ensure all pipes have positive slope in flow direction. Minimum 0.1% slope recommended. Check invert elevations for data entry errors.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-8 border-t border-white/5">
+                    <h2 className="text-2xl font-display text-secondary">SWMM5 SOLVER INTERNALS</h2>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="bg-black/40 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-accent">Dynamic Wave Routing</h4>
+                      <p className="text-xs text-muted-foreground font-mono leading-relaxed">
+                        SWMM5 solves the full Saint-Venant equations using a finite-difference method on a staggered grid. Flows are computed at link midpoints; depths at nodes. The explicit solution marches forward in time, but is conditionally stable—hence the need for small time steps.
+                      </p>
+                      <div className="bg-background/50 p-3 rounded mt-2">
+                        <p className="text-[10px] text-muted-foreground font-mono">
+                          <span className="text-secondary font-bold">Continuity:</span> ∂A/∂t + ∂Q/∂x = 0<br/>
+                          <span className="text-secondary font-bold">Momentum:</span> ∂Q/∂t + ∂(Q²/A)/∂x + gA(∂H/∂x) + gASf = 0
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="bg-black/40 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-accent">Convergence Criteria</h4>
+                      <p className="text-xs text-muted-foreground font-mono leading-relaxed">
+                        Each time step iterates until node heads converge within HEAD_TOLERANCE (default 0.005 ft). Maximum iterations controlled by MAX_TRIALS (default 8). If not converged, SWMM uses the last computed values and increments the "% Not Converging" statistic.
+                      </p>
+                    </div>
+
+                    <div className="bg-black/40 border border-white/10 rounded p-4 space-y-3">
+                      <h4 className="text-sm font-bold text-accent">Key OPTIONS for Stability</h4>
+                      <div className="bg-background/50 p-3 rounded font-mono text-[10px] text-muted-foreground space-y-1">
+                        <p><span className="text-primary">ROUTING_STEP</span> = 30 (seconds, try 5-15 for unstable models)</p>
+                        <p><span className="text-primary">LENGTHENING_STEP</span> = 0 (seconds, set &gt;0 to auto-lengthen short conduits)</p>
+                        <p><span className="text-primary">VARIABLE_STEP</span> = 0.75 (Courant factor, 0-1, lower = more stable)</p>
+                        <p><span className="text-primary">MIN_SURFAREA</span> = 12.566 (sq ft, prevents divide-by-zero at nodes)</p>
+                        <p><span className="text-primary">HEAD_TOLERANCE</span> = 0.005 (ft, convergence threshold)</p>
+                        <p><span className="text-primary">MAX_TRIALS</span> = 8 (iterations per step)</p>
+                        <p><span className="text-primary">THREADS</span> = 1 (multi-threading can sometimes help)</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-8 border-t border-secondary/30">
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-2xl font-display text-secondary">NANO BANANA PROMPT</h2>
+                      <span className="text-xs bg-secondary/20 text-secondary px-2 py-1 rounded font-mono">COPY ME</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground font-mono">
+                      Use this prompt with Claude or other AI assistants to analyze SWMM5 instability issues. Copy the entire block below:
+                    </p>
+                  </div>
+
+                  <div className="relative">
+                    <div 
+                      className="bg-black border-2 border-secondary/50 rounded-lg p-6 font-mono text-xs text-muted-foreground leading-relaxed cursor-pointer hover:border-secondary transition-colors"
+                      onClick={() => {
+                        const prompt = `You are a SWMM5 hydraulic modeling expert. I'm going to paste a section from my SWMM5 .rpt (report) file. Analyze it for instability issues and give me actionable fixes.
+
+CONTEXT:
+- SWMM5 = EPA's Storm Water Management Model for sewer/stormwater hydraulics
+- The "Highest Flow Instability Indexes" section lists links/nodes with numerical oscillations
+- Instability Index = 100 × (flowTurns) / (2/3 × (totalSteps - 2))
+- A "flow turn" = when flow direction reverses AND change exceeds 0.001 cfs
+- Index >50 = concerning, Index >95 = model results are suspect
+
+WHEN I PASTE MY .RPT DATA, PLEASE:
+1. Identify the top 3 most problematic elements (highest instability index)
+2. For each, explain the likely cause based on the element type:
+   - CONDUIT: Check length (<50ft bad), slope (>10% bad), diameter transitions
+   - PUMP: Check control cycling, wet well size, pump curve shape
+   - WEIR/ORIFICE: Check head differential, approach velocity, submergence
+   - JUNCTION: Check surcharging, multiple inflows, storage area
+3. Suggest specific fixes I can make in the .INP file:
+   - Time step adjustments (ROUTING_STEP, VARIABLE_STEP)
+   - Geometry changes (lengthen short pipes, add intermediate nodes)
+   - Control modifications (add pump hysteresis, adjust weir crests)
+4. Tell me what additional .rpt sections would help diagnose further (Node Depth Summary, Link Flow Summary, etc.)
+
+FORMAT: Use bullet points. Be specific about parameter names and values. Reference the actual element IDs from my data.
+
+Here's my .rpt data:
+[PASTE YOUR RPT SECTION HERE]`;
+                        navigator.clipboard.writeText(prompt);
+                        alert("Nano Banana Prompt copied to clipboard!");
+                      }}
+                      data-testid="button-copy-prompt"
+                    >
+                      <p className="text-secondary font-bold mb-3">← Click to copy entire prompt</p>
+                      <pre className="whitespace-pre-wrap">{`You are a SWMM5 hydraulic modeling expert. I'm going to paste a section from my SWMM5 .rpt (report) file. Analyze it for instability issues and give me actionable fixes.
+
+CONTEXT:
+- SWMM5 = EPA's Storm Water Management Model for sewer/stormwater hydraulics
+- The "Highest Flow Instability Indexes" section lists links/nodes with numerical oscillations
+- Instability Index = 100 × (flowTurns) / (2/3 × (totalSteps - 2))
+- A "flow turn" = when flow direction reverses AND change exceeds 0.001 cfs
+- Index >50 = concerning, Index >95 = model results are suspect
+
+WHEN I PASTE MY .RPT DATA, PLEASE:
+1. Identify the top 3 most problematic elements (highest instability index)
+2. For each, explain the likely cause based on the element type:
+   - CONDUIT: Check length (<50ft bad), slope (>10% bad), diameter transitions
+   - PUMP: Check control cycling, wet well size, pump curve shape
+   - WEIR/ORIFICE: Check head differential, approach velocity, submergence
+   - JUNCTION: Check surcharging, multiple inflows, storage area
+3. Suggest specific fixes I can make in the .INP file:
+   - Time step adjustments (ROUTING_STEP, VARIABLE_STEP)
+   - Geometry changes (lengthen short pipes, add intermediate nodes)
+   - Control modifications (add pump hysteresis, adjust weir crests)
+4. Tell me what additional .rpt sections would help diagnose further (Node Depth Summary, Link Flow Summary, etc.)
+
+FORMAT: Use bullet points. Be specific about parameter names and values. Reference the actual element IDs from my data.
+
+Here's my .rpt data:
+[PASTE YOUR RPT SECTION HERE]`}</pre>
+                    </div>
+                  </div>
+
+                  <div className="bg-accent/10 border border-accent/30 rounded p-4 mt-4">
+                    <p className="text-xs text-muted-foreground font-mono">
+                      <span className="text-accent font-bold">Pro Tip:</span> After pasting this prompt into Claude, add your "Highest Flow Instability Indexes" section AND your "Node Depth Summary" and "Link Flow Summary" sections for the best analysis. The more context, the better the diagnosis.
+                    </p>
+                  </div>
+
                 </div>
               </CardContent>
             </Card>
