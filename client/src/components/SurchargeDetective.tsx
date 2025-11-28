@@ -540,7 +540,7 @@ export default function SurchargeDetective() {
 
                       <div className="mt-8 p-6 bg-destructive/10 border border-destructive/30 rounded-lg animate-in zoom-in-95 duration-500">
                         <p className="text-lg font-mono text-destructive-foreground font-bold">
-                          "You probably undersized these pipes, or your timestep is too high. Fix it here."
+                          "You probably undersized these pipes, or your timestep is too high. Fix it in the SWMM5 INP File."
                         </p>
                       </div>
 
