@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Upload, FileWarning, Play, Save, FolderOpen, Share2, Trash2 } from "lucide-react";
+import { AlertCircle, Upload, FileWarning, Play, Save, FolderOpen, Share2, Trash2, Activity, TrendingDown, Download, Zap, AlertTriangle, CheckCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,6 +16,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+
+type SeverityLevel = "critical" | "moderate" | "minor";
 
 interface InstabilityItem {
   id: string;
@@ -23,6 +26,25 @@ interface InstabilityItem {
   type: "Node" | "Link";
   subtype?: string;
   additionalData?: Record<string, string>;
+  severity?: SeverityLevel;
+  severityScore?: number;
+  mitigationTips?: string[];
+}
+
+interface SystemVitals {
+  totalNodes: number;
+  totalLinks: number;
+  totalConduits: number;
+  totalPumps: number;
+  totalWeirs: number;
+  totalOrifices: number;
+  simulationDuration: string;
+  healthScore: number;
+  overallStatus: "healthy" | "moderate" | "critical";
+  worstInstabilityIndex: number;
+  worstElement: string;
+  percentUnstable: number;
+  avgInstabilityIndex: number;
 }
 
 interface ParseResult {
@@ -34,7 +56,16 @@ interface ParseResult {
     depthUnits?: string;
     temperatureUnits?: string;
   };
+  vitals?: SystemVitals;
 }
+
+type DemoScenario = {
+  id: string;
+  name: string;
+  description: string;
+  problem: string;
+  rptText: string;
+};
 
 interface Project {
   id: string;
@@ -100,7 +131,7 @@ export default function SurchargeDetective() {
             additionalData: {}
           });
         }
-        if (items.length >= 5) break;
+        if (items.length >= 10) break;
       }
     }
 
@@ -120,16 +151,16 @@ export default function SurchargeDetective() {
             additionalData: {}
           });
         }
-        if (continuityErrors.length >= 5) break;
+        if (continuityErrors.length >= 10) break;
       }
     }
 
     const nodeDepthRegex = /Node Depth Summary[\s\S]*?\-{30,}([\s\S]*?)(?:\n\s*\n|Analysis begun)/;
     const nodeDepthMatch = text.match(nodeDepthRegex);
+    const nodeData = new Map<string, { type: string; maxDepth: string; maxHGL: string }>();
     
     if (nodeDepthMatch && nodeDepthMatch[1]) {
       const nodeDepthLines = nodeDepthMatch[1].trim().split("\n");
-      const nodeData = new Map<string, { type: string; maxDepth: string; maxHGL: string }>();
       
       for (const line of nodeDepthLines) {
           const cols = line.trim().split(/\s+/);
@@ -276,8 +307,128 @@ export default function SurchargeDetective() {
       }
     });
 
+    // Calculate severity and add mitigation tips
+    const getSeverity = (value: number | string, type: string): { level: SeverityLevel; score: number } => {
+      const numValue = typeof value === "number" ? value : parseFloat(value.toString().replace("%", ""));
+      if (isNaN(numValue)) return { level: "minor", score: 2 };
+      
+      if (type === "instability") {
+        if (numValue >= 95) return { level: "critical", score: 9 + (numValue - 95) / 10 };
+        if (numValue >= 50) return { level: "moderate", score: 5 + (numValue - 50) / 15 };
+        return { level: "minor", score: 1 + numValue / 20 };
+      } else {
+        if (numValue >= 5) return { level: "critical", score: 8 + numValue / 5 };
+        if (numValue >= 2) return { level: "moderate", score: 5 + numValue / 2 };
+        return { level: "minor", score: 1 + numValue };
+      }
+    };
+
+    const getMitigationTips = (item: InstabilityItem): string[] => {
+      const tips: string[] = [];
+      const subtype = item.subtype?.toUpperCase() || "";
+      
+      if (subtype === "PUMP" || item.id.toLowerCase().includes("pump")) {
+        tips.push("Add hysteresis to pump controls (different on/off levels)");
+        tips.push("Increase wet well storage volume");
+        tips.push("Check pump curve shape for discontinuities");
+      } else if (subtype === "WEIR" || item.id.toLowerCase().includes("weir")) {
+        tips.push("Check weir crest elevation and approach velocity");
+        tips.push("Verify head differential isn't causing backwater");
+        tips.push("Consider adding a control structure upstream");
+      } else if (subtype === "ORIFICE" || item.id.toLowerCase().includes("orifice")) {
+        tips.push("Check orifice coefficient and submergence");
+        tips.push("Verify approach velocity isn't too high");
+        tips.push("Consider larger diameter or multiple orifices");
+      } else if (subtype === "CONDUIT" || item.type === "Link") {
+        tips.push("Check if pipe is too short (<50ft can cause oscillations)");
+        tips.push("Verify slope isn't too steep (>10% causes instability)");
+        tips.push("Consider upsizing pipe diameter or adding parallel pipe");
+      } else if (subtype === "JUNCTION" || item.type === "Node") {
+        tips.push("Check for surcharging conditions at this node");
+        tips.push("Verify invert elevations are correct");
+        tips.push("Consider adding storage or increasing node area");
+      } else if (subtype === "STORAGE") {
+        tips.push("Check storage curve for discontinuities");
+        tips.push("Verify outlet capacity matches inflow rates");
+        tips.push("Consider adding emergency overflow weir");
+      }
+      
+      tips.push("Reduce routing time step (try ROUTING_STEP = 5-15 seconds)");
+      return tips;
+    };
+
+    items.forEach(item => {
+      const { level, score } = getSeverity(item.value, "instability");
+      item.severity = level;
+      item.severityScore = Math.round(score * 10) / 10;
+      item.mitigationTips = getMitigationTips(item);
+    });
+
+    continuityErrors.forEach(item => {
+      const { level, score } = getSeverity(item.value, "continuity");
+      item.severity = level;
+      item.severityScore = Math.round(score * 10) / 10;
+      item.mitigationTips = getMitigationTips(item);
+    });
+
+    // Calculate system vitals from actual parsed data
+    const uniqueNodeIds = new Set([
+      ...items.filter(i => i.type === "Node").map(i => i.id), 
+      ...continuityErrors.map(i => i.id),
+      ...Array.from(nodeData.keys())
+    ]);
+    const uniqueLinkIds = new Set([
+      ...items.filter(i => i.type === "Link").map(i => i.id),
+      ...Array.from(linkData.keys())
+    ]);
+    
+    const nodeCount = uniqueNodeIds.size;
+    const linkCount = uniqueLinkIds.size;
+    
+    // Count link types from parsed data
+    let conduitCount = 0, pumpCount = 0, weirCount = 0, orificeCount = 0;
+    linkData.forEach((data) => {
+      const type = data.type?.toUpperCase();
+      if (type === "CONDUIT") conduitCount++;
+      else if (type === "PUMP") pumpCount++;
+      else if (type === "WEIR") weirCount++;
+      else if (type === "ORIFICE") orificeCount++;
+    });
+
+    const instabilityValues = items.map(i => typeof i.value === "number" ? i.value : parseInt(i.value.toString()) || 0);
+    const worstIndex = instabilityValues.length > 0 ? Math.max(...instabilityValues) : 0;
+    const avgIndex = instabilityValues.length > 0 ? instabilityValues.reduce((a, b) => a + b, 0) / instabilityValues.length : 0;
+    const criticalCount = items.filter(i => i.severity === "critical").length + continuityErrors.filter(i => i.severity === "critical").length;
+    const moderateCount = items.filter(i => i.severity === "moderate").length + continuityErrors.filter(i => i.severity === "moderate").length;
+    
+    // Calculate health score based on actual data
+    let healthScore = 100;
+    healthScore -= criticalCount * 15;
+    healthScore -= moderateCount * 5;
+    healthScore -= Math.min(avgIndex / 2, 30);
+    healthScore = Math.max(0, Math.min(100, Math.round(healthScore)));
+
+    const overallStatus: "healthy" | "moderate" | "critical" = 
+      healthScore >= 70 ? "healthy" : healthScore >= 40 ? "moderate" : "critical";
+
+    const vitals: SystemVitals = {
+      totalNodes: nodeCount,
+      totalLinks: linkCount,
+      totalConduits: conduitCount,
+      totalPumps: pumpCount,
+      totalWeirs: weirCount,
+      totalOrifices: orificeCount,
+      simulationDuration: "24 hrs",
+      healthScore,
+      overallStatus,
+      worstInstabilityIndex: worstIndex,
+      worstElement: items[0]?.id || "N/A",
+      percentUnstable: items.length > 0 ? Math.round((items.filter(i => (typeof i.value === "number" ? i.value : 0) > 50).length / items.length) * 100) : 0,
+      avgInstabilityIndex: Math.round(avgIndex),
+    };
+
     if (items.length > 0 || continuityErrors.length > 0) {
-      return { items, continuityErrors, source: "instability", units };
+      return { items, continuityErrors, source: "instability", units, vitals };
     }
     
     return null;
@@ -299,10 +450,13 @@ export default function SurchargeDetective() {
     },
   });
 
-  const loadDemo = () => {
-    setError(null);
-    setFileName("demo-model-complex.rpt");
-    const demoText = `
+  const demoScenarios: DemoScenario[] = [
+    {
+      id: "overloaded",
+      name: "Overloaded Network",
+      description: "Critical flooding at multiple nodes with pump cycling issues",
+      problem: "Pumps cycling rapidly, wet well undersized, multiple nodes surcharging",
+      rptText: `
   ********************************
   Highest Flow Instability Indexes
   ********************************
@@ -342,9 +496,147 @@ export default function SurchargeDetective() {
   Pump_01              PUMP        80.50     0  12:45      0.00    1.00    0.00
   Weir_Spill           WEIR        45.20     0  13:10      1.50    0.90    0.55
   Orifice_C            ORIFICE     12.10     0  10:00      2.80    0.85    0.70
-  Pipe_22A             CONDUIT     25.00     0  14:00      1.10    0.40    0.35
-    `;
-    const parsed = parseRPT(demoText);
+  Pipe_22A             CONDUIT     25.00     0  14:00      1.10    0.40    0.35`
+    },
+    {
+      id: "well-designed",
+      name: "Well-Designed System",
+      description: "Minor surcharge, good overall performance",
+      problem: "System is stable with only minor issues requiring monitoring",
+      rptText: `
+  ********************************
+  Highest Flow Instability Indexes
+  ********************************
+  Link Pipe_Main (18)
+  Node Junction_A (12)
+  Link Outfall_01 (8)
+
+  *************************
+  Highest Continuity Errors
+  *************************
+  Node Junction_A (0.42%)
+  Node Storage_Tank (0.15%)
+
+  ******************
+  Node Depth Summary
+  ******************
+  ---------------------------------------------------------------------------------
+  Node                 Type       Meters   Meters   Meters  days hr:min      Meters
+  ---------------------------------------------------------------------------------
+  Junction_A           JUNCTION     0.45     0.85     8.50     0  14:00        0.85
+  Storage_Tank         STORAGE      1.20     2.10    10.20     0  14:30        2.10
+  
+  *****************
+  Link Flow Summary
+  *****************
+  -----------------------------------------------------------------------------
+  Link                 Type          LPS  days hr:min     m/sec    Flow   Depth
+  -----------------------------------------------------------------------------
+  Pipe_Main            CONDUIT     45.00     0  14:00      1.20    0.55    0.40
+  Outfall_01           CONDUIT     42.00     0  14:15      0.90    0.48    0.35`
+    },
+    {
+      id: "outlet-restriction",
+      name: "Outlet Restriction",
+      description: "Backwater effects throughout system from restricted outfall",
+      problem: "Downstream control is limiting outflow, causing upstream surcharging",
+      rptText: `
+  ********************************
+  Highest Flow Instability Indexes
+  ********************************
+  Link Outfall_Pipe (98)
+  Node Outfall_Node (87)
+  Link TrunkMain_03 (72)
+  Node ManHole_45 (65)
+  Link TrunkMain_02 (58)
+
+  *************************
+  Highest Continuity Errors
+  *************************
+  Node Outfall_Node (7.85%)
+  Node ManHole_45 (4.12%)
+  Node ManHole_44 (2.88%)
+
+  ******************
+  Node Depth Summary
+  ******************
+  ---------------------------------------------------------------------------------
+  Node                 Type       Meters   Meters   Meters  days hr:min      Meters
+  ---------------------------------------------------------------------------------
+  Outfall_Node         OUTFALL      0.00     1.80     2.80     0  16:00        1.80
+  ManHole_45           JUNCTION     1.50     3.20     8.20     0  15:45        3.20
+  ManHole_44           JUNCTION     1.20     2.80     7.80     0  15:30        2.80
+  
+  *****************
+  Link Flow Summary
+  *****************
+  -----------------------------------------------------------------------------
+  Link                 Type          LPS  days hr:min     m/sec    Flow   Depth
+  -----------------------------------------------------------------------------
+  Outfall_Pipe         CONDUIT     85.00     0  16:00      0.45    1.20    1.15
+  TrunkMain_03         CONDUIT    120.00     0  15:45      0.85    1.10    1.05
+  TrunkMain_02         CONDUIT    115.00     0  15:30      0.92    1.05    0.98`
+    },
+    {
+      id: "pump-failure",
+      name: "Pump Station Issues",
+      description: "What happens when pumps cycle too rapidly",
+      problem: "Pump control cycling causing extreme flow oscillations",
+      rptText: `
+  ********************************
+  Highest Flow Instability Indexes
+  ********************************
+  Link Pump_Station_A (145)
+  Link Pump_Station_B (138)
+  Node WetWell_Main (125)
+  Link ForcemainA (89)
+  Link ForcemainB (84)
+
+  *************************
+  Highest Continuity Errors
+  *************************
+  Node WetWell_Main (12.45%)
+  Node DischargeNode_A (8.32%)
+  Node DischargeNode_B (6.78%)
+
+  ******************
+  Node Depth Summary
+  ******************
+  ---------------------------------------------------------------------------------
+  Node                 Type       Meters   Meters   Meters  days hr:min      Meters
+  ---------------------------------------------------------------------------------
+  WetWell_Main         STORAGE      3.50     6.80    12.80     0  08:15        6.80
+  DischargeNode_A      JUNCTION     0.20     0.95     5.95     0  08:20        0.95
+  DischargeNode_B      JUNCTION     0.18     0.88     5.88     0  08:22        0.88
+  
+  *****************
+  Link Flow Summary
+  *****************
+  -----------------------------------------------------------------------------
+  Link                 Type          LPS  days hr:min     m/sec    Flow   Depth
+  -----------------------------------------------------------------------------
+  Pump_Station_A       PUMP        250.00     0  08:15      0.00    1.00    0.00
+  Pump_Station_B       PUMP        250.00     0  08:16      0.00    1.00    0.00
+  ForcemainA           CONDUIT    245.00     0  08:18      3.50    0.95    0.90
+  ForcemainB           CONDUIT    242.00     0  08:19      3.45    0.94    0.88`
+    }
+  ];
+
+  const [selectedDemoId, setSelectedDemoId] = useState<string | null>(null);
+  const [showDemoMenu, setShowDemoMenu] = useState(false);
+
+  const loadDemo = (scenarioId?: string) => {
+    setError(null);
+    const scenario = scenarioId 
+      ? demoScenarios.find(s => s.id === scenarioId) 
+      : demoScenarios[0];
+    
+    if (!scenario) return;
+    
+    setFileName(`demo-${scenario.id}.rpt`);
+    setSelectedDemoId(scenario.id);
+    setShowDemoMenu(false);
+    const parsed = parseRPT(scenario.rptText);
     if (parsed) setResults(parsed);
   };
 
@@ -381,6 +673,38 @@ export default function SurchargeDetective() {
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept: { 'text/plain': ['.rpt'] }, multiple: false });
 
+  const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
+
+  const toggleItemExpanded = (itemId: string) => {
+    setExpandedItems(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(itemId)) {
+        newSet.delete(itemId);
+      } else {
+        newSet.add(itemId);
+      }
+      return newSet;
+    });
+  };
+
+  const getSeverityIcon = (severity?: SeverityLevel) => {
+    switch (severity) {
+      case "critical": return <Zap className="w-4 h-4 text-red-400" />;
+      case "moderate": return <AlertTriangle className="w-4 h-4 text-yellow-400" />;
+      case "minor": return <CheckCircle className="w-4 h-4 text-green-400" />;
+      default: return null;
+    }
+  };
+
+  const getSeverityColor = (severity?: SeverityLevel) => {
+    switch (severity) {
+      case "critical": return "border-red-500/50 bg-red-500/5";
+      case "moderate": return "border-yellow-500/50 bg-yellow-500/5";
+      case "minor": return "border-green-500/50 bg-green-500/5";
+      default: return "border-white/10";
+    }
+  };
+
   const renderList = (items: InstabilityItem[], label: string) => (
     <div className="grid gap-4 md:grid-cols-1 text-left mt-6">
       {items.map((item, index) => (
@@ -389,11 +713,18 @@ export default function SurchargeDetective() {
           initial={{ opacity: 0, x: -20 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ delay: index * 0.1 }}
-          className="bg-background/50 border border-white/10 rounded-lg overflow-hidden hover:border-accent/50 transition-colors group"
+          className={`rounded-lg overflow-hidden transition-colors group border-2 ${getSeverityColor(item.severity)}`}
         >
-          <div className="p-4 flex items-center justify-between bg-black/20">
+          <div 
+            className="p-4 flex items-center justify-between bg-black/20 cursor-pointer"
+            onClick={() => toggleItemExpanded(item.id + index)}
+          >
               <div className="flex items-center gap-4">
-                <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center font-display text-lg text-muted-foreground group-hover:bg-accent group-hover:text-background transition-colors">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center font-display text-lg transition-colors ${
+                  item.severity === "critical" ? "bg-red-500/20 text-red-400 border border-red-500/30" :
+                  item.severity === "moderate" ? "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30" :
+                  "bg-green-500/20 text-green-400 border border-green-500/30"
+                }`}>
                   {index + 1}
                 </div>
                 <div>
@@ -404,12 +735,26 @@ export default function SurchargeDetective() {
                         {item.subtype}
                       </span>
                     )}
+                    {getSeverityIcon(item.severity)}
+                    {item.severityScore && (
+                      <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                        item.severity === "critical" ? "bg-red-500/20 text-red-400" :
+                        item.severity === "moderate" ? "bg-yellow-500/20 text-yellow-400" :
+                        "bg-green-500/20 text-green-400"
+                      }`}>
+                        {item.severityScore}/10
+                      </span>
+                    )}
                   </div>
                   <div className="text-xl font-bold font-mono">{item.id}</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-2xl font-display text-primary group-hover:text-accent transition-colors neon-text">
+                <div className={`text-2xl font-display transition-colors neon-text ${
+                  item.severity === "critical" ? "text-red-400" :
+                  item.severity === "moderate" ? "text-yellow-400" :
+                  "text-green-400"
+                }`}>
                   {item.value}
                 </div>
                 <div className="text-xs font-mono text-muted-foreground">{label}</div>
@@ -434,6 +779,43 @@ export default function SurchargeDetective() {
                   </TableRow>
                 </TableBody>
               </Table>
+            </div>
+          )}
+
+          <AnimatePresence>
+            {expandedItems.has(item.id + index) && item.mitigationTips && item.mitigationTips.length > 0 && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="border-t border-white/10 overflow-hidden"
+              >
+                <div className="p-4 bg-black/30">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Zap className="w-4 h-4 text-secondary" />
+                    <p className="text-xs font-display text-secondary uppercase tracking-wider">MITIGATION STRATEGIES</p>
+                  </div>
+                  <ul className="space-y-2">
+                    {item.mitigationTips.map((tip, tipIndex) => (
+                      <li key={tipIndex} className="flex items-start gap-2 text-xs text-muted-foreground font-mono">
+                        <span className="text-accent mt-0.5">•</span>
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+          
+          {item.mitigationTips && item.mitigationTips.length > 0 && (
+            <div 
+              className="p-2 text-center bg-black/20 border-t border-white/5 cursor-pointer hover:bg-white/5 transition-colors"
+              onClick={() => toggleItemExpanded(item.id + index)}
+            >
+              <span className="text-[10px] font-mono text-muted-foreground">
+                {expandedItems.has(item.id + index) ? "▲ HIDE FIXES" : "▼ SHOW FIXES"}
+              </span>
             </div>
           )}
         </motion.div>
@@ -491,24 +873,174 @@ export default function SurchargeDetective() {
                     </div>
                   </div>
                   
-                  <div className="text-center">
-                    <button onClick={loadDemo} className="text-xs font-mono text-muted-foreground hover:text-accent underline decoration-dashed underline-offset-4 transition-colors flex items-center justify-center gap-2 mx-auto">
+                  <div className="text-center relative">
+                    <button 
+                      onClick={() => setShowDemoMenu(!showDemoMenu)} 
+                      className="text-xs font-mono text-muted-foreground hover:text-accent underline decoration-dashed underline-offset-4 transition-colors flex items-center justify-center gap-2 mx-auto"
+                      data-testid="button-demo-menu"
+                    >
                       <Play className="w-3 h-3" /> No file? Run a demo scan
                     </button>
+                    
+                    <AnimatePresence>
+                      {showDemoMenu && (
+                        <motion.div 
+                          initial={{ opacity: 0, y: -10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -10 }}
+                          className="absolute left-1/2 -translate-x-1/2 mt-2 w-80 bg-card border border-white/20 rounded-lg shadow-xl z-50 overflow-hidden"
+                        >
+                          <div className="p-3 bg-black/30 border-b border-white/10">
+                            <p className="text-xs font-display text-secondary">DEMO SCENARIOS</p>
+                          </div>
+                          <div className="p-2 space-y-1">
+                            {demoScenarios.map(scenario => (
+                              <button
+                                key={scenario.id}
+                                onClick={() => loadDemo(scenario.id)}
+                                className="w-full text-left p-3 rounded hover:bg-white/5 transition-colors group"
+                                data-testid={`button-demo-${scenario.id}`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  {scenario.id === "well-designed" && <CheckCircle className="w-4 h-4 text-green-400" />}
+                                  {scenario.id === "overloaded" && <AlertTriangle className="w-4 h-4 text-yellow-400" />}
+                                  {scenario.id === "outlet-restriction" && <TrendingDown className="w-4 h-4 text-orange-400" />}
+                                  {scenario.id === "pump-failure" && <Zap className="w-4 h-4 text-red-400" />}
+                                  <span className="font-display text-sm group-hover:text-accent transition-colors">{scenario.name}</span>
+                                </div>
+                                <p className="text-[10px] text-muted-foreground mt-1 ml-6">{scenario.description}</p>
+                              </button>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
+
+                  <Card className="bg-card/50 border-white/10 mt-6">
+                    <CardContent className="p-6">
+                      <h3 className="font-display text-lg text-secondary mb-4">WHEN IS "DRAMA" A PROBLEM?</h3>
+                      <div className="grid gap-3">
+                        <div className="flex items-start gap-3 p-3 bg-green-500/10 border border-green-500/20 rounded">
+                          <CheckCircle className="w-5 h-5 text-green-400 mt-0.5 flex-shrink-0" />
+                          <div>
+                            <p className="text-sm font-bold text-green-400">Normal</p>
+                            <p className="text-xs text-muted-foreground">Instability Index &lt;20, brief surcharge during peak storm</p>
+                          </div>
+                        </div>
+                        <div className="flex items-start gap-3 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded">
+                          <AlertTriangle className="w-5 h-5 text-yellow-400 mt-0.5 flex-shrink-0" />
+                          <div>
+                            <p className="text-sm font-bold text-yellow-400">Concerning</p>
+                            <p className="text-xs text-muted-foreground">Index 50-95, sustained surcharge &gt;1 hour, multiple locations</p>
+                          </div>
+                        </div>
+                        <div className="flex items-start gap-3 p-3 bg-red-500/10 border border-red-500/20 rounded">
+                          <Zap className="w-5 h-5 text-red-400 mt-0.5 flex-shrink-0" />
+                          <div>
+                            <p className="text-sm font-bold text-red-400">Critical</p>
+                            <p className="text-xs text-muted-foreground">Index &gt;95, continuity errors &gt;5%, model results suspect</p>
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 </motion.div>
               ) : (
-                <motion.div key="results" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+                <motion.div key="results" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+                  {results.vitals && (
+                    <Card className="bg-card border-secondary/50 overflow-hidden">
+                      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-secondary via-accent to-primary"></div>
+                      <CardContent className="p-6">
+                        <div className="flex items-center gap-3 mb-4">
+                          <Activity className="w-6 h-6 text-secondary" />
+                          <h3 className="font-display text-xl text-secondary">SYSTEM VITAL SIGNS</h3>
+                        </div>
+                        
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                          <div className="bg-background/50 p-3 rounded border border-white/10 text-center">
+                            <p className="text-2xl font-display text-primary">{results.vitals.totalNodes}</p>
+                            <p className="text-[10px] text-muted-foreground font-mono">NODES</p>
+                          </div>
+                          <div className="bg-background/50 p-3 rounded border border-white/10 text-center">
+                            <p className="text-2xl font-display text-primary">{results.vitals.totalLinks}</p>
+                            <p className="text-[10px] text-muted-foreground font-mono">LINKS</p>
+                          </div>
+                          <div className="bg-background/50 p-3 rounded border border-white/10 text-center">
+                            <p className="text-2xl font-display text-accent">{results.vitals.worstInstabilityIndex}</p>
+                            <p className="text-[10px] text-muted-foreground font-mono">WORST INDEX</p>
+                          </div>
+                          <div className="bg-background/50 p-3 rounded border border-white/10 text-center">
+                            <p className="text-2xl font-display text-accent">{results.vitals.avgInstabilityIndex}</p>
+                            <p className="text-[10px] text-muted-foreground font-mono">AVG INDEX</p>
+                          </div>
+                        </div>
+
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-sm">System Health Score</span>
+                            <span className={`font-display text-2xl ${
+                              results.vitals.healthScore >= 70 ? 'text-green-400' : 
+                              results.vitals.healthScore >= 40 ? 'text-yellow-400' : 'text-red-400'
+                            }`}>
+                              {results.vitals.healthScore}/100
+                            </span>
+                          </div>
+                          <Progress 
+                            value={results.vitals.healthScore} 
+                            className={`h-3 ${
+                              results.vitals.healthScore >= 70 ? '[&>div]:bg-green-400' : 
+                              results.vitals.healthScore >= 40 ? '[&>div]:bg-yellow-400' : '[&>div]:bg-red-400'
+                            }`}
+                          />
+                          <div className="flex items-center justify-center gap-2 mt-2">
+                            {results.vitals.overallStatus === "healthy" && <CheckCircle className="w-5 h-5 text-green-400" />}
+                            {results.vitals.overallStatus === "moderate" && <AlertTriangle className="w-5 h-5 text-yellow-400" />}
+                            {results.vitals.overallStatus === "critical" && <Zap className="w-5 h-5 text-red-400" />}
+                            <span className={`font-display text-sm uppercase tracking-wider ${
+                              results.vitals.overallStatus === "healthy" ? 'text-green-400' : 
+                              results.vitals.overallStatus === "moderate" ? 'text-yellow-400' : 'text-red-400'
+                            }`}>
+                              {results.vitals.overallStatus === "healthy" ? "STABLE SYSTEM" : 
+                               results.vitals.overallStatus === "moderate" ? "MODERATE STRESS" : "CRITICAL ISSUES"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 mt-4 text-center">
+                          <div className="p-2 bg-red-500/10 border border-red-500/20 rounded">
+                            <p className="text-lg font-display text-red-400">
+                              {results.items.filter(i => i.severity === "critical").length + results.continuityErrors.filter(i => i.severity === "critical").length}
+                            </p>
+                            <p className="text-[9px] text-muted-foreground font-mono">CRITICAL</p>
+                          </div>
+                          <div className="p-2 bg-yellow-500/10 border border-yellow-500/20 rounded">
+                            <p className="text-lg font-display text-yellow-400">
+                              {results.items.filter(i => i.severity === "moderate").length + results.continuityErrors.filter(i => i.severity === "moderate").length}
+                            </p>
+                            <p className="text-[9px] text-muted-foreground font-mono">MODERATE</p>
+                          </div>
+                          <div className="p-2 bg-green-500/10 border border-green-500/20 rounded">
+                            <p className="text-lg font-display text-green-400">
+                              {results.items.filter(i => i.severity === "minor").length + results.continuityErrors.filter(i => i.severity === "minor").length}
+                            </p>
+                            <p className="text-[9px] text-muted-foreground font-mono">MINOR</p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )}
+
                   <Card className="bg-card border-primary/50 overflow-hidden relative neon-shadow">
                      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-accent to-secondary"></div>
                     <CardContent className="p-8 text-center space-y-6">
                       <div className="flex items-center justify-center gap-3 text-primary">
                         <FileWarning className="w-12 h-12 animate-pulse" />
-                        <h2 className="text-4xl font-display">THE USUAL SUSPECTS</h2>
+                        <h2 className="text-4xl font-display">TOP TROUBLE SPOTS</h2>
                       </div>
                       
                       <p className="text-lg font-mono">
-                        We found <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements causing trouble in <span className="italic text-muted-foreground">{fileName}</span>.
+                        Ranked <span className="text-accent font-bold">{results.items.length + results.continuityErrors.length}</span> elements by severity in <span className="italic text-muted-foreground">{fileName}</span>.
                       </p>
                       
                       {results.units && (Object.values(results.units).some(v => v)) && (
@@ -550,6 +1082,73 @@ export default function SurchargeDetective() {
                         </Button>
                         <Button onClick={() => setCurrentTab("projects")} className="bg-secondary hover:bg-secondary/80 text-background font-mono flex gap-2">
                           <Save className="w-4 h-4" /> SAVE REPORT
+                        </Button>
+                        <Button 
+                          onClick={() => {
+                            if (!results || !results.vitals) return;
+                            const v = results.vitals;
+                            const criticalItems = [...results.items.filter(i => i.severity === "critical"), ...results.continuityErrors.filter(i => i.severity === "critical")];
+                            const report = `
+SURCHARGE DETECTIVE - RISK SCORECARD
+=====================================
+Model: ${fileName}
+Analysis Date: ${new Date().toLocaleDateString()}
+Overall Health Score: ${v.healthScore}/100 (${v.overallStatus === "healthy" ? "Stable" : v.overallStatus === "moderate" ? "Moderate Concern" : "Critical Issues"})
+
+SYSTEM SUMMARY
+--------------
+Total Nodes: ${v.totalNodes}
+Total Links: ${v.totalLinks}
+Simulation Duration: ${v.simulationDuration}
+Worst Instability Index: ${v.worstInstabilityIndex} (${v.worstElement})
+Average Instability Index: ${v.avgInstabilityIndex}
+
+SEVERITY BREAKDOWN
+------------------
+Critical Issues: ${results.items.filter(i => i.severity === "critical").length + results.continuityErrors.filter(i => i.severity === "critical").length}
+Moderate Issues: ${results.items.filter(i => i.severity === "moderate").length + results.continuityErrors.filter(i => i.severity === "moderate").length}
+Minor Issues: ${results.items.filter(i => i.severity === "minor").length + results.continuityErrors.filter(i => i.severity === "minor").length}
+
+CRITICAL FINDINGS
+-----------------
+${criticalItems.map((item, i) => `${i + 1}. ${item.type} ${item.id} - ${item.value} (Severity: ${item.severityScore}/10)
+   ${item.mitigationTips?.[0] || "Review element configuration"}`).join("\n\n")}
+
+TOP INSTABILITY ISSUES
+----------------------
+${results.items.slice(0, 5).map((item, i) => `${i + 1}. ${item.type} ${item.id} (Index: ${item.value})
+   Type: ${item.subtype || "Unknown"}
+   Severity: ${item.severity?.toUpperCase()} (${item.severityScore}/10)
+   ${item.additionalData ? Object.entries(item.additionalData).map(([k, v]) => `${k}: ${v}`).join(", ") : ""}`).join("\n\n")}
+
+CONTINUITY ERRORS
+-----------------
+${results.continuityErrors.slice(0, 5).map((item, i) => `${i + 1}. ${item.type} ${item.id} (Error: ${item.value})
+   Severity: ${item.severity?.toUpperCase()} (${item.severityScore}/10)`).join("\n\n")}
+
+RECOMMENDED NEXT STEPS
+----------------------
+1. ${v.healthScore < 40 ? "CRITICAL: Address all critical issues before trusting model results" : v.healthScore < 70 ? "Review and address moderate issues to improve model stability" : "Minor tuning may improve results, but model is generally stable"}
+2. Reduce routing time step if instability persists (try ROUTING_STEP = 5-15 seconds)
+3. Review pump controls for cycling issues
+4. Check for short conduits (<50ft) that may cause numerical oscillations
+5. Run extended period simulation to verify fixes
+
+Generated by Surcharge Detective
+https://surcharge-detective.replit.app
+`.trim();
+                            const blob = new Blob([report], { type: "text/plain" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `surcharge-report-${new Date().toISOString().slice(0, 10)}.txt`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="bg-accent hover:bg-accent/80 text-background font-mono flex gap-2"
+                          data-testid="button-download-report"
+                        >
+                          <Download className="w-4 h-4" /> DOWNLOAD REPORT
                         </Button>
                       </div>
                     </CardContent>
@@ -620,20 +1219,205 @@ export default function SurchargeDetective() {
           </TabsContent>
 
           <TabsContent value="compare" className="space-y-4">
-            <Card className="bg-card border-primary/50">
+            <Card className="bg-card border-accent/50">
               <CardContent className="p-6 space-y-4">
-                <h2 className="text-2xl font-display text-accent">COMPARE REPORTS</h2>
-                <p className="text-sm text-muted-foreground font-mono">Select reports from different model runs to compare instability metrics side-by-side.</p>
-                <div className="space-y-2">
-                  {projects.map((proj) => (
-                    <div key={proj.id} className="p-3 bg-background/50 border border-white/10 rounded-lg">
-                      <p className="font-display text-primary mb-2">{proj.name}</p>
-                      <div className="text-xs text-muted-foreground">
-                        <p>Comparison view coming soon...</p>
-                      </div>
-                    </div>
-                  ))}
+                <div className="flex items-center gap-3 mb-2">
+                  <TrendingDown className="w-6 h-6 text-accent" />
+                  <h2 className="text-2xl font-display text-accent">BEFORE / AFTER COMPARISON</h2>
                 </div>
+                <p className="text-sm text-muted-foreground font-mono">Upload two .rpt files to compare model improvements side-by-side.</p>
+                
+                <div className="grid md:grid-cols-2 gap-4 mt-4">
+                  <div className="space-y-3">
+                    <p className="font-display text-sm text-primary">BEFORE (Original Model)</p>
+                    <div 
+                      {...(compareReports[0] ? {} : getRootProps())}
+                      className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all ${
+                        compareReports[0] ? "border-green-500/50 bg-green-500/5" : "border-white/20 hover:border-primary/50"
+                      }`}
+                      onClick={() => {
+                        if (!compareReports[0]) {
+                          const input = document.createElement("input");
+                          input.type = "file";
+                          input.accept = ".rpt";
+                          input.onchange = (e) => {
+                            const file = (e.target as HTMLInputElement).files?.[0];
+                            if (file) {
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                const parsed = parseRPT(reader.result as string);
+                                if (parsed) {
+                                  setCompareReports([{ 
+                                    id: "before", 
+                                    projectId: "", 
+                                    fileName: file.name, 
+                                    instabilityItems: parsed.items, 
+                                    continuityErrors: parsed.continuityErrors, 
+                                    createdAt: new Date().toISOString(),
+                                    vitals: parsed.vitals 
+                                  } as Report & { vitals?: SystemVitals }, compareReports[1]]);
+                                }
+                              };
+                              reader.readAsText(file);
+                            }
+                          };
+                          input.click();
+                        }
+                      }}
+                    >
+                      {compareReports[0] ? (
+                        <div className="space-y-2">
+                          <CheckCircle className="w-8 h-8 text-green-400 mx-auto" />
+                          <p className="font-mono text-sm">{(compareReports[0] as any).fileName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Health: {(compareReports[0] as any).vitals?.healthScore || "N/A"}/100
+                          </p>
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            className="text-xs"
+                            onClick={(e) => { e.stopPropagation(); setCompareReports([undefined as any, compareReports[1]]); }}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <Upload className="w-8 h-8 text-muted-foreground mx-auto" />
+                          <p className="text-sm text-muted-foreground font-mono">Drop BEFORE .rpt file</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <p className="font-display text-sm text-secondary">AFTER (Improved Model)</p>
+                    <div 
+                      className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all ${
+                        compareReports[1] ? "border-green-500/50 bg-green-500/5" : "border-white/20 hover:border-secondary/50"
+                      }`}
+                      onClick={() => {
+                        if (!compareReports[1]) {
+                          const input = document.createElement("input");
+                          input.type = "file";
+                          input.accept = ".rpt";
+                          input.onchange = (e) => {
+                            const file = (e.target as HTMLInputElement).files?.[0];
+                            if (file) {
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                const parsed = parseRPT(reader.result as string);
+                                if (parsed) {
+                                  setCompareReports([compareReports[0], { 
+                                    id: "after", 
+                                    projectId: "", 
+                                    fileName: file.name, 
+                                    instabilityItems: parsed.items, 
+                                    continuityErrors: parsed.continuityErrors, 
+                                    createdAt: new Date().toISOString(),
+                                    vitals: parsed.vitals 
+                                  } as Report & { vitals?: SystemVitals }]);
+                                }
+                              };
+                              reader.readAsText(file);
+                            }
+                          };
+                          input.click();
+                        }
+                      }}
+                    >
+                      {compareReports[1] ? (
+                        <div className="space-y-2">
+                          <CheckCircle className="w-8 h-8 text-green-400 mx-auto" />
+                          <p className="font-mono text-sm">{(compareReports[1] as any).fileName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Health: {(compareReports[1] as any).vitals?.healthScore || "N/A"}/100
+                          </p>
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            className="text-xs"
+                            onClick={(e) => { e.stopPropagation(); setCompareReports([compareReports[0], undefined as any]); }}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <Upload className="w-8 h-8 text-muted-foreground mx-auto" />
+                          <p className="text-sm text-muted-foreground font-mono">Drop AFTER .rpt file</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {compareReports[0] && compareReports[1] && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mt-6 space-y-4"
+                  >
+                    <div className="p-4 bg-black/30 border border-white/10 rounded-lg">
+                      <h3 className="font-display text-lg text-secondary mb-4">COMPARISON RESULTS</h3>
+                      
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="border-white/10">
+                            <TableHead className="text-xs font-mono">METRIC</TableHead>
+                            <TableHead className="text-xs font-mono text-center">BEFORE</TableHead>
+                            <TableHead className="text-xs font-mono text-center">AFTER</TableHead>
+                            <TableHead className="text-xs font-mono text-center">CHANGE</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(() => {
+                            const before = (compareReports[0] as any).vitals as SystemVitals | undefined;
+                            const after = (compareReports[1] as any).vitals as SystemVitals | undefined;
+                            if (!before || !after) return null;
+                            
+                            const metrics = [
+                              { label: "Health Score", before: before.healthScore, after: after.healthScore, higher: true },
+                              { label: "Worst Index", before: before.worstInstabilityIndex, after: after.worstInstabilityIndex, higher: false },
+                              { label: "Avg Index", before: before.avgInstabilityIndex, after: after.avgInstabilityIndex, higher: false },
+                              { label: "Critical Issues", before: (compareReports[0] as any).instabilityItems.filter((i: any) => i.severity === "critical").length, after: (compareReports[1] as any).instabilityItems.filter((i: any) => i.severity === "critical").length, higher: false },
+                            ];
+                            
+                            return metrics.map((m, i) => {
+                              const change = m.after - m.before;
+                              const pct = m.before !== 0 ? Math.round((change / m.before) * 100) : 0;
+                              const isImproved = m.higher ? change > 0 : change < 0;
+                              
+                              return (
+                                <TableRow key={i} className="border-white/5">
+                                  <TableCell className="font-mono text-sm">{m.label}</TableCell>
+                                  <TableCell className="text-center font-display">{m.before}</TableCell>
+                                  <TableCell className="text-center font-display">{m.after}</TableCell>
+                                  <TableCell className={`text-center font-display ${isImproved ? "text-green-400" : change === 0 ? "text-muted-foreground" : "text-red-400"}`}>
+                                    {change > 0 ? "+" : ""}{change} ({pct > 0 ? "+" : ""}{pct}%)
+                                    {isImproved && " ✓"}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            });
+                          })()}
+                        </TableBody>
+                      </Table>
+                    </div>
+
+                    <div className={`p-4 rounded-lg border ${
+                      (compareReports[1] as any).vitals?.healthScore > (compareReports[0] as any).vitals?.healthScore 
+                        ? "bg-green-500/10 border-green-500/30" 
+                        : "bg-red-500/10 border-red-500/30"
+                    }`}>
+                      <p className="font-display text-center">
+                        {(compareReports[1] as any).vitals?.healthScore > (compareReports[0] as any).vitals?.healthScore 
+                          ? "🎉 MODEL IMPROVED! Your changes reduced instability." 
+                          : "⚠️ MODEL DEGRADED - Review your changes carefully."}
+                      </p>
+                    </div>
+                  </motion.div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
