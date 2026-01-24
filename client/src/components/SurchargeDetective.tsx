@@ -64,6 +64,7 @@ type DemoScenario = {
   name: string;
   description: string;
   problem: string;
+  explanation?: string;
   rptText: string;
 };
 
@@ -456,6 +457,7 @@ export default function SurchargeDetective() {
       name: "Overloaded Network",
       description: "Critical flooding at multiple nodes with pump cycling issues",
       problem: "Pumps cycling rapidly, wet well undersized, multiple nodes surcharging",
+      explanation: "This model scores CRITICAL (Health: 25/100) because Pump_01 shows an instability index of 106—meaning flow reversed direction in nearly every timestep. The 5.21% continuity error at Junc_101 indicates mass balance failure. Root cause: The wet well is too small for the pump capacity, causing rapid on/off cycling that destabilizes the entire network.",
       rptText: `
   ********************************
   Highest Flow Instability Indexes
@@ -503,6 +505,7 @@ export default function SurchargeDetective() {
       name: "Well-Designed System",
       description: "Minor surcharge, good overall performance",
       problem: "System is stable with only minor issues requiring monitoring",
+      explanation: "This model scores HEALTHY (Health: 85/100) because all instability indexes are below 20—indicating smooth, converged flow calculations. The 0.42% continuity error is well within acceptable limits. This is what a properly sized stormwater system looks like: adequate pipe capacity, appropriate time steps, and no hydraulic chokepoints.",
       rptText: `
   ********************************
   Highest Flow Instability Indexes
@@ -540,6 +543,7 @@ export default function SurchargeDetective() {
       name: "Outlet Restriction",
       description: "Backwater effects throughout system from restricted outfall",
       problem: "Downstream control is limiting outflow, causing upstream surcharging",
+      explanation: "This model scores CRITICAL (Health: 15/100) because the outfall is backing up the entire system. The Outfall_Pipe shows Max/Full Depth of 1.15—meaning water is 15% above the pipe crown (surcharging). The 7.85% continuity error at Outfall_Node indicates severe mass balance issues. Fix: Increase outfall capacity or add upstream storage.",
       rptText: `
   ********************************
   Highest Flow Instability Indexes
@@ -582,6 +586,7 @@ export default function SurchargeDetective() {
       name: "Pump Station Issues",
       description: "What happens when pumps cycle too rapidly",
       problem: "Pump control cycling causing extreme flow oscillations",
+      explanation: "This model scores CRITICAL (Health: 0/100) because both pumps show instability indexes above 130—the worst possible reading. The 12.45% continuity error means the solver lost track of water mass entirely. Root cause: Pump control rules lack hysteresis (dead band), causing pumps to turn on/off every timestep. Fix: Add 0.5-1.0 ft dead band to pump controls.",
       rptText: `
   ********************************
   Highest Flow Instability Indexes
@@ -643,6 +648,7 @@ export default function SurchargeDetective() {
   const onDrop = useCallback((acceptedFiles: File[]) => {
     setError(null);
     setResults(null);
+    setSelectedDemoId(null);
     
     const file = acceptedFiles[0];
     if (!file) return;
@@ -1026,6 +1032,146 @@ export default function SurchargeDetective() {
                             </p>
                             <p className="text-[9px] text-muted-foreground font-mono">MINOR</p>
                           </div>
+                        </div>
+                        
+                        <details className="mt-4 bg-background/30 border border-white/10 rounded p-3 group">
+                          <summary className="cursor-pointer text-xs font-mono text-accent hover:text-secondary transition-colors flex items-center gap-2">
+                            <span>?</span> How is this score calculated?
+                          </summary>
+                          <div className="mt-3 space-y-2 text-xs text-muted-foreground font-mono">
+                            <p><span className="text-secondary font-bold">Health Score Algorithm:</span></p>
+                            <ul className="space-y-1 ml-3">
+                              <li>• Start with 100 points</li>
+                              <li>• Subtract 15 points per CRITICAL issue</li>
+                              <li>• Subtract 5 points per MODERATE issue</li>
+                              <li>• Subtract up to 30 points based on average instability index</li>
+                            </ul>
+                            <p className="mt-2"><span className="text-secondary font-bold">Severity Classification:</span></p>
+                            <ul className="space-y-1 ml-3">
+                              <li>• <span className="text-red-400">CRITICAL:</span> Instability Index &gt;95 OR Max/Full Depth &gt;1.0 OR Continuity Error &gt;5%</li>
+                              <li>• <span className="text-yellow-400">MODERATE:</span> Index 50-95 OR Max/Full Depth 0.8-1.0 OR Error 2-5%</li>
+                              <li>• <span className="text-green-400">MINOR:</span> Index &lt;50 AND Max/Full Depth &lt;0.8 AND Error &lt;2%</li>
+                            </ul>
+                            <p className="mt-2 text-[10px] italic">Based on EPA SWMM5 Hydraulics Manual and industry best practices.</p>
+                          </div>
+                        </details>
+                      </CardContent>
+                    </Card>
+                  )}
+                  
+                  {/* Demo Explanation Panel */}
+                  {selectedDemoId && (() => {
+                    const scenario = demoScenarios.find(s => s.id === selectedDemoId);
+                    return scenario?.explanation ? (
+                      <Card className="bg-secondary/10 border-secondary/50 overflow-hidden">
+                        <CardContent className="p-4">
+                          <div className="flex items-start gap-3">
+                            <div className="p-2 bg-secondary/20 rounded-full">
+                              <Activity className="w-5 h-5 text-secondary" />
+                            </div>
+                            <div className="space-y-1">
+                              <p className="font-display text-sm text-secondary">WHY DID THIS SCORE THIS WAY?</p>
+                              <p className="text-sm text-muted-foreground font-mono leading-relaxed">{scenario.explanation}</p>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ) : null;
+                  })()}
+                  
+                  {/* CASE FILE - Top 5 Critical Elements */}
+                  {results.vitals && (results.items.length > 0 || results.continuityErrors.length > 0) && (
+                    <Card className="bg-card border-accent/50 overflow-hidden">
+                      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-accent via-primary to-secondary"></div>
+                      <CardContent className="p-6">
+                        <div className="flex items-center justify-between mb-4">
+                          <div className="flex items-center gap-3">
+                            <FileWarning className="w-6 h-6 text-accent" />
+                            <h3 className="font-display text-xl text-accent">CASE FILE: TOP 5 CRITICAL</h3>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-xs font-mono border-accent/50 hover:bg-accent/10"
+                            onClick={() => {
+                              const allItems = [...results.items, ...results.continuityErrors]
+                                .sort((a, b) => (b.severityScore || 0) - (a.severityScore || 0))
+                                .slice(0, 5);
+                              const csv = [
+                                "Rank,Type,ID,Subtype,Value,Severity,Score,Max_Depth,Max_Flow,Max_Full_Depth",
+                                ...allItems.map((item, i) => 
+                                  `${i + 1},${item.type},${item.id},${item.subtype || "N/A"},${item.value},${item.severity},${item.severityScore},${item.additionalData?.["Max Depth"] || "N/A"},${item.additionalData?.["Peak Flow"] || "N/A"},${item.additionalData?.["Max/Full Depth"] || "N/A"}`
+                                )
+                              ].join("\n");
+                              const blob = new Blob([csv], { type: "text/csv" });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = `critical-nodes-${new Date().toISOString().slice(0, 10)}.csv`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                            data-testid="button-export-csv"
+                          >
+                            <Download className="w-3 h-3 mr-1" /> Export CSV
+                          </Button>
+                        </div>
+                        
+                        <div className="space-y-3">
+                          {[...results.items, ...results.continuityErrors]
+                            .sort((a, b) => (b.severityScore || 0) - (a.severityScore || 0))
+                            .slice(0, 5)
+                            .map((item, index) => (
+                              <div 
+                                key={`case-${item.id}-${index}`}
+                                className={`p-4 rounded border ${
+                                  item.severity === "critical" ? "bg-red-500/10 border-red-500/30" :
+                                  item.severity === "moderate" ? "bg-yellow-500/10 border-yellow-500/30" :
+                                  "bg-green-500/10 border-green-500/30"
+                                }`}
+                              >
+                                <div className="flex items-start justify-between">
+                                  <div className="flex items-center gap-3">
+                                    <span className={`text-2xl font-display ${
+                                      item.severity === "critical" ? "text-red-400" :
+                                      item.severity === "moderate" ? "text-yellow-400" : "text-green-400"
+                                    }`}>#{index + 1}</span>
+                                    <div>
+                                      <p className="font-display text-lg">{item.type} <span className="text-primary">{item.id}</span></p>
+                                      <p className="text-xs text-muted-foreground font-mono">{item.subtype || "Unknown Type"}</p>
+                                    </div>
+                                  </div>
+                                  <div className="text-right">
+                                    <p className={`text-xl font-display ${
+                                      item.severity === "critical" ? "text-red-400" :
+                                      item.severity === "moderate" ? "text-yellow-400" : "text-green-400"
+                                    }`}>{item.value}</p>
+                                    <p className="text-[10px] text-muted-foreground font-mono">
+                                      {typeof item.value === "string" && item.value.includes("%") ? "CONTINUITY ERROR" : "INSTABILITY INDEX"}
+                                    </p>
+                                  </div>
+                                </div>
+                                
+                                {item.additionalData && Object.keys(item.additionalData).length > 0 && (
+                                  <div className="mt-3 pt-3 border-t border-white/10 grid grid-cols-3 gap-2 text-center">
+                                    {Object.entries(item.additionalData).slice(0, 3).map(([key, value]) => (
+                                      <div key={key} className="bg-background/30 rounded p-2">
+                                        <p className="text-sm font-mono text-accent">{value}</p>
+                                        <p className="text-[9px] text-muted-foreground">{key}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                
+                                {item.mitigationTips && item.mitigationTips[0] && (
+                                  <div className="mt-3 pt-3 border-t border-white/10">
+                                    <p className="text-xs font-mono text-secondary">
+                                      <span className="font-bold">FIX:</span> {item.mitigationTips[0]}
+                                    </p>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                         </div>
                       </CardContent>
                     </Card>
@@ -1932,6 +2078,31 @@ Here's my .rpt data:
             </Card>
           </TabsContent>
         </Tabs>
+        
+        {/* Professional Footer */}
+        <footer className="mt-12 pt-6 border-t border-white/10 text-center space-y-3">
+          <p className="text-sm font-display text-secondary">FROM THE SWMM5 TOOLS COLLECTION</p>
+          <p className="text-xs text-muted-foreground font-mono">
+            Part of the{" "}
+            <a 
+              href="https://swmm5.substack.com" 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="text-accent hover:text-primary underline underline-offset-2 transition-colors"
+            >
+              Robert Dickinson Newsletter
+            </a>
+            {" "}— 30+ years of SWMM expertise.
+          </p>
+          <div className="flex justify-center gap-4 text-[10px] text-muted-foreground font-mono">
+            <span>Edition #12: C Code Node Hydraulics</span>
+            <span>•</span>
+            <span>Edition #13: C Code Link Hydraulics</span>
+          </div>
+          <p className="text-[10px] text-muted-foreground/50 font-mono mt-4">
+            Surcharge Detective v1.0 — Built for engineers who read .rpt files
+          </p>
+        </footer>
       </div>
     </div>
   );
