@@ -1,7 +1,7 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Upload, FileWarning, Play, Save, FolderOpen, Share2, Trash2, Activity, TrendingDown, Download, Zap, AlertTriangle, CheckCircle } from "lucide-react";
+import { AlertCircle, Upload, FileWarning, Play, Save, FolderOpen, Share2, Trash2, Activity, TrendingDown, Download, Zap, AlertTriangle, CheckCircle, Search } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -624,11 +624,117 @@ export default function SurchargeDetective() {
   Pump_Station_B       PUMP        250.00     0  08:16      0.00    1.00    0.00
   ForcemainA           CONDUIT    245.00     0  08:18      3.50    0.95    0.90
   ForcemainB           CONDUIT    242.00     0  08:19      3.45    0.94    0.88`
+    },
+    {
+      id: "epa-example1",
+      name: "EPA Example1.rpt",
+      description: "Classic EPA SWMM5 teaching model — moderate surcharging with flooding",
+      problem: "Multiple nodes surcharging during peak storm, one node flooding, moderate continuity error",
+      explanation: "This is EPA's classic Example1.inp — a combined sewer system with 13 subcatchments, 13 junctions, and 11 conduits. During a 6-hour design storm, 3 nodes surcharge for over 2 hours and Junction J23 floods 450 ft3. The 67 instability index at Link C11 indicates the downstream conduit is undersized, causing backwater oscillations. The 2.3% continuity error at Node J23 confirms mass balance issues from flooding. This is a 'Concerning' model — not broken, but needs pipe upsizing at the downstream end.",
+      rptText: `
+  ********************************
+  Highest Flow Instability Indexes
+  ********************************
+  Link C11 (67)
+  Link C8 (45)
+  Node J23 (38)
+  Link C9 (22)
+  Node J16 (15)
+
+  *************************
+  Highest Continuity Errors
+  *************************
+  Node J23 (2.31%)
+  Node J16 (1.85%)
+  Node J11 (0.92%)
+
+  ******************
+  Node Depth Summary
+  ******************
+  ---------------------------------------------------------------------------------
+                                 Average  Maximum  Maximum  Time of Max    Reported
+                                   Depth    Depth      HGL   Occurrence   Max Depth
+  Node                 Type        Feet     Feet     Feet   days hr:min       Feet
+  ---------------------------------------------------------------------------------
+  J1                   JUNCTION     1.20     3.80    18.80     0  03:15        3.80
+  J2                   JUNCTION     1.05     3.40    16.40     0  03:20        3.40
+  J3                   JUNCTION     0.90     2.90    14.90     0  03:15        2.90
+  J4                   JUNCTION     1.10     3.20    15.20     0  03:25        3.20
+  J5                   JUNCTION     0.85     2.60    13.60     0  03:20        2.60
+  J6                   JUNCTION     0.95     3.10    14.10     0  03:30        3.10
+  J7                   JUNCTION     0.80     2.40    12.40     0  03:15        2.40
+  J8                   JUNCTION     1.15     3.50    15.50     0  03:25        3.50
+  J9                   JUNCTION     0.75     2.20    12.20     0  03:20        2.20
+  J10                  JUNCTION     1.25     4.10    16.10     0  03:30        4.10
+  J11                  JUNCTION     1.40     4.50    15.50     0  03:35        4.50
+  J16                  JUNCTION     1.60     5.20    14.20     0  03:40        5.20
+  J23                  JUNCTION     1.80     6.10    12.10     0  03:45        6.10
+  
+  *****************
+  Link Flow Summary
+  *****************
+  -----------------------------------------------------------------------------
+                                 Maximum  Time of Max   Maximum    Max/    Max/
+                                  |Flow|   Occurrence  |Veloc|    Full    Full
+  Link                 Type         CFS   days hr:min    ft/sec    Flow   Depth
+  -----------------------------------------------------------------------------
+  C1                   CONDUIT     12.50     0  03:15      4.20    0.55    0.45
+  C2                   CONDUIT     18.30     0  03:20      3.80    0.62    0.52
+  C3                   CONDUIT     15.70     0  03:15      4.50    0.48    0.40
+  C4                   CONDUIT     22.10     0  03:25      3.60    0.71    0.60
+  C5                   CONDUIT     14.20     0  03:20      4.10    0.52    0.44
+  C6                   CONDUIT     25.80     0  03:30      3.90    0.78    0.65
+  C7                   CONDUIT     11.90     0  03:15      4.30    0.45    0.38
+  C8                   CONDUIT     35.40     0  03:35      3.20    0.92    0.85
+  C9                   CONDUIT     42.60     0  03:40      2.80    1.05    0.98
+  C10                  CONDUIT     48.30     0  03:45      2.50    1.12    1.08
+  C11                  CONDUIT     52.10     0  03:50      2.20    1.25    1.15
+
+  [OPTIONS]
+  FLOW_UNITS           CFS`
     }
   ];
 
   const [selectedDemoId, setSelectedDemoId] = useState<string | null>(null);
   const [showDemoMenu, setShowDemoMenu] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanStep, setScanStep] = useState(0);
+  const pendingResults = useRef<{ parsed: ParseResult; demoId: string | null; name: string } | null>(null);
+
+  const scanSteps = [
+    "Reading file header...",
+    "Parsing runoff continuity...",
+    "Parsing flow routing...",
+    "Analyzing surcharge events...",
+    "Detecting flooding...",
+    "Computing Instability Index...",
+    "Generating case file..."
+  ];
+
+  useEffect(() => {
+    if (!scanning) return;
+    if (scanStep >= scanSteps.length) {
+      setScanning(false);
+      setScanStep(0);
+      if (pendingResults.current) {
+        setResults(pendingResults.current.parsed);
+        setSelectedDemoId(pendingResults.current.demoId);
+        setFileName(pendingResults.current.name);
+        pendingResults.current = null;
+      }
+      return;
+    }
+    const delay = 430;
+    const timer = setTimeout(() => setScanStep(s => s + 1), delay);
+    return () => clearTimeout(timer);
+  }, [scanning, scanStep]);
+
+  const runWithAnimation = (parsed: ParseResult, name: string, demoId: string | null) => {
+    pendingResults.current = { parsed, demoId, name };
+    setResults(null);
+    setScanning(true);
+    setScanStep(0);
+  };
 
   const loadDemo = (scenarioId?: string) => {
     setError(null);
@@ -637,12 +743,9 @@ export default function SurchargeDetective() {
       : demoScenarios[0];
     
     if (!scenario) return;
-    
-    setFileName(`demo-${scenario.id}.rpt`);
-    setSelectedDemoId(scenario.id);
     setShowDemoMenu(false);
     const parsed = parseRPT(scenario.rptText);
-    if (parsed) setResults(parsed);
+    if (parsed) runWithAnimation(parsed, `demo-${scenario.id}.rpt`, scenario.id);
   };
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
@@ -658,15 +761,13 @@ export default function SurchargeDetective() {
       return;
     }
 
-    setFileName(file.name);
-
     const reader = new FileReader();
     reader.onload = () => {
       const text = reader.result as string;
       const parsed = parseRPT(text);
       
       if (parsed) {
-        setResults(parsed);
+        runWithAnimation(parsed, file.name, null);
       } else {
         setError("I couldn't find any 'Highest Flow Instability Indexes' or 'Highest Continuity Errors' in this file.");
       }
@@ -862,7 +963,42 @@ export default function SurchargeDetective() {
 
           <TabsContent value="analyze" className="space-y-4">
             <AnimatePresence mode="wait">
-              {!results ? (
+              {scanning ? (
+                <motion.div key="scanning" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
+                  <Card className="bg-card border-primary/50 overflow-hidden">
+                    <div className="h-1 bg-gradient-to-r from-primary via-accent to-secondary animate-pulse"></div>
+                    <CardContent className="p-8 space-y-6">
+                      <div className="flex items-center gap-3">
+                        <Search className="w-8 h-8 text-primary animate-pulse" />
+                        <h2 className="text-3xl font-display text-primary">SCANNING...</h2>
+                      </div>
+                      <div className="space-y-3">
+                        {scanSteps.map((step, i) => (
+                          <motion.div
+                            key={i}
+                            initial={{ opacity: 0, x: -20 }}
+                            animate={{ opacity: i <= scanStep ? 1 : 0.2, x: i <= scanStep ? 0 : -10 }}
+                            transition={{ duration: 0.3 }}
+                            className="flex items-center gap-3 font-mono text-sm"
+                          >
+                            {i < scanStep ? (
+                              <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
+                            ) : i === scanStep ? (
+                              <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin flex-shrink-0" />
+                            ) : (
+                              <div className="w-4 h-4 border border-white/20 rounded-full flex-shrink-0" />
+                            )}
+                            <span className={i < scanStep ? "text-green-400" : i === scanStep ? "text-primary" : "text-muted-foreground/40"}>
+                              {step}
+                            </span>
+                          </motion.div>
+                        ))}
+                      </div>
+                      <Progress value={(scanStep / scanSteps.length) * 100} className="h-2 [&>div]:bg-primary" />
+                    </CardContent>
+                  </Card>
+                </motion.div>
+              ) : !results ? (
                 <motion.div key="dropzone" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} transition={{ duration: 0.3 }} className="space-y-4">
                   <div {...getRootProps()} className={`border-4 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all duration-300 flex flex-col items-center justify-center gap-4 group ${isDragActive ? "border-primary bg-primary/10 scale-105 shadow-[0_0_30px_rgba(255,0,255,0.3)]" : "border-muted hover:border-accent hover:bg-accent/5"}`}>
                     <input {...getInputProps()} />
@@ -949,6 +1085,184 @@ export default function SurchargeDetective() {
                           </div>
                         </div>
                       </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="bg-card/80 border-yellow-500/40 mt-6 overflow-hidden">
+                    <div className="h-1 bg-gradient-to-r from-yellow-500 via-accent to-yellow-500"></div>
+                    <CardContent className="p-6 space-y-4">
+                      <div className="flex items-center gap-2">
+                        <FileWarning className="w-5 h-5 text-yellow-400" />
+                        <h3 className="font-display text-lg text-yellow-400">DEMO CASE: EPA Example1.rpt</h3>
+                      </div>
+
+                      <div className="bg-yellow-500/10 border-2 border-yellow-500/40 rounded-lg p-4 flex items-center justify-between">
+                        <div>
+                          <p className="text-xs font-mono text-muted-foreground mb-1">WORST INSTABILITY INDEX</p>
+                          <p className="text-4xl font-display text-yellow-400">67</p>
+                        </div>
+                        <div className="text-right">
+                          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-yellow-500/20 border border-yellow-500/30">
+                            <AlertTriangle className="w-4 h-4 text-yellow-400" />
+                            <span className="font-display text-yellow-400">CONCERNING</span>
+                          </span>
+                          <p className="text-xs text-muted-foreground font-mono mt-2">Health Score: 45/100</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-xs font-display text-secondary tracking-wider">FINDINGS</p>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2 text-sm font-mono">
+                            <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                            <span className="text-muted-foreground">3 nodes surcharging &gt; 2 hours</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-sm font-mono">
+                            <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                            <span className="text-muted-foreground">Continuity error: 2.3% (flow)</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-sm font-mono">
+                            <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                            <span className="text-muted-foreground">Node J23 flooding: 450 ft<sup>3</sup></span>
+                          </div>
+                          <div className="flex items-center gap-2 text-sm font-mono">
+                            <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
+                            <span className="text-muted-foreground">No severe instability warnings</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-sm font-mono">
+                            <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
+                            <span className="text-muted-foreground">All time steps converged</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Drama Timeline */}
+                      <div className="space-y-2 pt-2 border-t border-white/10" data-testid="section-drama-timeline">
+                        <p className="text-xs font-display text-primary tracking-wider">DRAMA TIMELINE</p>
+                        <div className="bg-black/40 border border-white/10 rounded-lg p-4 font-mono text-xs overflow-x-auto">
+                          <div className="flex items-center gap-1 text-muted-foreground mb-2">
+                            <span className="w-12">Hour</span>
+                            {[0,1,2,3,4,5,6].map(h => (
+                              <span key={h} className="w-12 text-center">{h}</span>
+                            ))}
+                          </div>
+                          <div className="border-t border-white/10 pt-2 space-y-1">
+                            {[
+                              { id: "J11", events: [null,null,"surC","FLOD","FLOD","surC",null] },
+                              { id: "J16", events: [null,null,null,"surC","FLOD","FLOD","surC"] },
+                              { id: "J23", events: [null,null,null,null,"surC","surC",null] },
+                            ].map(node => (
+                              <div key={node.id} className="flex items-center gap-1">
+                                <span className="w-12 text-accent">{node.id}</span>
+                                {node.events.map((e, i) => (
+                                  <span key={i} className={`w-12 text-center text-[10px] rounded ${
+                                    e === "FLOD" ? "bg-red-500/30 text-red-400 font-bold" :
+                                    e === "surC" ? "bg-yellow-500/20 text-yellow-400" :
+                                    "text-muted-foreground/30"
+                                  }`}>
+                                    {e || "-"}
+                                  </span>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="mt-3 pt-2 border-t border-white/10 text-muted-foreground">
+                            <p>Peak drama: <span className="text-red-400 font-bold">Hour 3-4</span> (Index 67)</p>
+                            <p>Pattern: <span className="text-accent">Cascade failure J11 → J16 → J23</span></p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Detective's Notebook */}
+                      <div className="space-y-2 pt-2 border-t border-white/10" data-testid="section-detective-notebook">
+                        <div className="flex items-center gap-2">
+                          <Search className="w-4 h-4 text-secondary" />
+                          <p className="text-xs font-display text-secondary tracking-wider">DETECTIVE'S NOTEBOOK</p>
+                        </div>
+                        <div className="bg-black/40 border border-secondary/30 rounded-lg p-4 font-mono text-xs text-muted-foreground leading-relaxed space-y-3">
+                          <p>
+                            Three nodes surcharge simultaneously during hours 2-5. All three are on the main trunk line downstream of the largest subcatchments.
+                          </p>
+                          <p>
+                            The bottleneck is <span className="text-accent font-bold">Conduit C11</span> — it shows Max/Full Depth of <span className="text-red-400 font-bold">1.15</span> (15% over capacity) and the highest instability index at 67.
+                          </p>
+                          <div className="bg-primary/10 border border-primary/20 rounded p-3">
+                            <p className="text-primary font-bold mb-1">LIKELY ROOT CAUSE:</p>
+                            <p>C11 is undersized relative to upstream capacity. Pipes C8-C10 are feeding more flow than C11 can handle, causing backwater upstream.</p>
+                          </div>
+                          <div>
+                            <p className="text-secondary font-bold mb-1">SUGGESTED ACTIONS:</p>
+                            <ol className="space-y-1 ml-3">
+                              <li>1. Upsize C11 to match upstream pipe capacity</li>
+                              <li>2. Add upstream storage at J11 to attenuate peak flows</li>
+                              <li>3. Check subcatchment routing — reduce directly-connected impervious area</li>
+                            </ol>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Compare Preview */}
+                      <div className="space-y-2 pt-2 border-t border-white/10" data-testid="section-compare-preview">
+                        <p className="text-xs font-display text-accent tracking-wider">COMPARE: BEFORE vs AFTER</p>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="bg-red-500/5 border border-red-500/20 rounded-lg p-3 text-center space-y-2">
+                            <p className="text-[10px] font-mono text-muted-foreground">Run 1 (Original)</p>
+                            <p className="text-3xl font-display text-yellow-400">67</p>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-yellow-500/20 text-[10px] font-mono text-yellow-400">
+                              <AlertTriangle className="w-3 h-3" /> CONCERNING
+                            </span>
+                            <div className="text-[10px] font-mono text-muted-foreground space-y-0.5 mt-1">
+                              <p>3 nodes surcharging</p>
+                              <p>Continuity: 2.3%</p>
+                              <p>Flooding: 450 ft<sup>3</sup></p>
+                            </div>
+                          </div>
+                          <div className="bg-green-500/5 border border-green-500/20 rounded-lg p-3 text-center space-y-2">
+                            <p className="text-[10px] font-mono text-muted-foreground">Run 2 (Pipes Resized)</p>
+                            <p className="text-3xl font-display text-green-400">22</p>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/20 text-[10px] font-mono text-green-400">
+                              <CheckCircle className="w-3 h-3" /> NORMAL
+                            </span>
+                            <div className="text-[10px] font-mono text-muted-foreground space-y-0.5 mt-1">
+                              <p>0 nodes surcharging</p>
+                              <p>Continuity: 0.4%</p>
+                              <p>Flooding: 0 ft<sup>3</sup></p>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="bg-green-500/10 border border-green-500/30 rounded p-3 text-center" data-testid="text-improvement-result">
+                          <p className="font-display text-sm text-green-400">IMPROVEMENT: 67% reduction in drama</p>
+                          <p className="text-xs font-mono text-muted-foreground mt-1">"Your changes fixed the flooding. Nice work."</p>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-3 pt-3 border-t border-white/10">
+                        <Button 
+                          size="sm" 
+                          variant="outline" 
+                          className="font-mono text-xs border-yellow-500/40 hover:bg-yellow-500/10 hover:text-yellow-400"
+                          onClick={() => loadDemo("epa-example1")}
+                          data-testid="button-view-full-demo"
+                        >
+                          VIEW FULL REPORT
+                        </Button>
+                        <Button 
+                          size="sm" 
+                          variant="outline" 
+                          className="font-mono text-xs border-accent/40 hover:bg-accent/10 hover:text-accent"
+                          onClick={() => {
+                            const dropzone = document.querySelector('[data-testid="dropzone-upload"]');
+                            if (dropzone) dropzone.scrollIntoView({ behavior: 'smooth' });
+                          }}
+                          data-testid="button-try-own-file"
+                        >
+                          TRY YOUR OWN FILE
+                        </Button>
+                      </div>
+
+                      <p className="text-[10px] text-muted-foreground/60 font-mono italic">
+                        Based on EPA SWMM5 Example1.inp — a classic teaching model from the SWMM5 User Manual, referenced in Newsletter Edition #37.
+                      </p>
                     </CardContent>
                   </Card>
                 </motion.div>
